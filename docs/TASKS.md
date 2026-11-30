@@ -170,10 +170,32 @@ Directory: `modules/dhikr-playback/`.
 - [ ] **P6.19** Save screenshots/log excerpts to `docs/evidence/` and append a
       verification summary here.
 
+## P8 — Flows (v1.1)
+
+- [x] **P8.1** Flow data model + storage: `DhikrFlow` / `FlowItem`, flow CRUD,
+      validation on load, item cleanup when a recording is deleted.
+- [x] **P8.2** Native engine: a single dhikr is a one-item flow; per-item rounds
+      and pause, automatic advancement, completion, skip, previous, position-
+      based overall progress, flow persistence and restore.
+- [x] **P8.3** TS bridge + zustand store: `startFlow`, `skip`, `previous`, flow
+      snapshots, edit-stops-running-flow, delete-recording cleanup.
+- [x] **P8.4** Flows tab + list (play/edit/delete, running badge, totals).
+- [x] **P8.5** Flow editor: name, add recording picker, per-item rounds input,
+      pause stepper, remove, drag-and-drop reorder plus TalkBack move actions.
+- [x] **P8.6** Flow player: current recording, repetition count, item position,
+      overall progress bar, previous / pause-resume / skip / stop, completion.
+- [x] **P8.7** Notification + media session: previous, pause/resume, skip, stop;
+      current recording and flow position.
+- [x] **P8.8** `npx tsc --noEmit` and Kotlin release compile clean.
+- [ ] **P8.9** On-device flow verification (T21–T30). Blocked: the WSL VM has no
+      RAM left for the emulator; release authorized on static checks. Re-run on
+      a real phone or a machine with free RAM.
+- [x] **P8.10** Version 1.1.0 (`versionCode` 2), docs and release notes updated.
+
 ## P7 — Finish
 
 - [ ] **P7.1** Fix all regressions found in P6; re-run affected tests only.
-- [ ] **P7.2** Update README (what it does, build/install, known limitations).
+- [x] **P7.2** Update README (what it does, build/install, known limitations).
 - [ ] **P7.3** Final acceptance checklist in SPEC §12 ticked.
 - [ ] **P7.4** Commit history or final diff reviewed; no stray files; `node_modules`
       and `android/` ignored.
@@ -192,3 +214,7 @@ Directory: `modules/dhikr-playback/`.
 | 2026-11-30 | T12 notification | PASS | channel `dhikr_session`, title “My dhikr”, text “3 / 3 · Completed”, `ONLY_ALERT_ONCE|NO_CLEAR`, `vis=PUBLIC`, Stop action |
 | 2026-11-30 | T20 sub-second pause | PASS | `intervalMs=300` accepted end to end (`DhikrPlayback: clip=… bytes=30734 intervalMs=300 target=3`) |
 | 2026-11-30 | Mic capture (emulator) | PASS | `bytes=30734` in the native debug line with `-allow-host-audio`; no zero-byte capture |
+| 2026-12-01 | v1.1.0 typecheck | PASS | `npx tsc --noEmit` → `TSC_EXIT=0` after flows, editor and player landed |
+| 2026-12-01 | v1.1.0 Kotlin compile | PASS | `:dhikr-playback:compileReleaseKotlin` → `BUILD SUCCESSFUL` |
+| 2026-12-01 | v1.1.0 APKs | PASS | both APKs report `versionName=1.1.0 versionCode=2`, 0 zero-byte resources, 21 lib entries; JS bundle contains `Flow progress`, `Add a recording`, `flow-run` |
+| 2026-12-01 | T21–T30 flow device tests | NOT RUN | emulator not booted: host/WSL memory exhausted after the native builds; release authorized on static checks. Re-run on real hardware |

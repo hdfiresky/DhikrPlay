@@ -35,6 +35,24 @@ class DhikrPlaybackModule : Module() {
       DhikrPlaybackService.start(context, SessionConfig.fromMap(config))
     }
 
+    AsyncFunction("startFlow") { config: Map<String, Any?> ->
+      val context = appContext.reactContext?.applicationContext
+        ?: throw IllegalStateException("React context is not available")
+      DhikrPlaybackService.startFlow(context, FlowConfig.fromMap(config))
+    }
+
+    AsyncFunction("skip") {
+      val context = appContext.reactContext?.applicationContext
+        ?: throw IllegalStateException("React context is not available")
+      DhikrPlaybackService.command(context, DhikrPlaybackService.ACTION_SKIP)
+    }
+
+    AsyncFunction("previous") {
+      val context = appContext.reactContext?.applicationContext
+        ?: throw IllegalStateException("React context is not available")
+      DhikrPlaybackService.command(context, DhikrPlaybackService.ACTION_PREVIOUS)
+    }
+
     AsyncFunction("pause") {
       val context = appContext.reactContext?.applicationContext
         ?: throw IllegalStateException("React context is not available")

@@ -12,15 +12,17 @@ import {
   typeScale,
 } from '../theme/theme';
 
-export type TabKey = 'dhikr' | 'library';
+export type TabKey = 'dhikr' | 'flows' | 'library';
 
 const TABS: Array<{
   key: TabKey;
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
+  route: '/' | '/flows' | '/library';
 }> = [
-  { key: 'dhikr', label: 'Dhikr', icon: 'repeat' },
-  { key: 'library', label: 'Library', icon: 'albums' },
+  { key: 'dhikr', label: 'Dhikr', icon: 'repeat', route: '/' },
+  { key: 'flows', label: 'Flows', icon: 'layers', route: '/flows' },
+  { key: 'library', label: 'Library', icon: 'albums', route: '/library' },
 ];
 
 /**
@@ -48,7 +50,7 @@ export function TabBar({ current }: { current: TabKey }) {
             accessibilityState={{ selected }}
             onPress={() => {
               if (selected) return;
-              router.replace(tab.key === 'dhikr' ? '/' : '/library');
+              router.replace(tab.route);
             }}
             style={({ pressed }) => [
               styles.item,
@@ -85,7 +87,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: spacing.xs,
-    gap: spacing.xs,
+    gap: spacing.xxs,
     borderRadius: 24,
     backgroundColor: colors.surface,
     borderWidth: 1,

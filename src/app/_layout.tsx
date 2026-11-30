@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { TabBar } from '../components/TabBar';
+import { TabBar, type TabKey } from '../components/TabBar';
 import { useDhikrStore } from '../store/useDhikrStore';
 import { colors } from '../theme/theme';
 
@@ -16,7 +16,14 @@ export default function RootLayout() {
     init().catch(() => undefined);
   }, [init]);
 
-  const showTabs = pathname === '/' || pathname === '/library';
+  const tab: TabKey | null =
+    pathname === '/'
+      ? 'dhikr'
+      : pathname === '/flows'
+        ? 'flows'
+        : pathname === '/library'
+          ? 'library'
+          : null;
 
   return (
     <SafeAreaProvider>
@@ -29,9 +36,7 @@ export default function RootLayout() {
             animation: 'fade',
           }}
         />
-        {showTabs ? (
-          <TabBar current={pathname === '/library' ? 'library' : 'dhikr'} />
-        ) : null}
+        {tab ? <TabBar current={tab} /> : null}
       </View>
     </SafeAreaProvider>
   );

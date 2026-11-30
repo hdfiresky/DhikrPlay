@@ -3,8 +3,6 @@ import { useRouter } from 'expo-router';
 import { useEffect } from 'react';
 import {
   Alert,
-  PermissionsAndroid,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,6 +15,7 @@ import { CounterRing } from '../components/CounterRing';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { ScreenBackground } from '../components/ScreenBackground';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { ensureNotificationPermission } from '../lib/notifications';
 import { useDhikrStore } from '../store/useDhikrStore';
 import {
   colors,
@@ -28,17 +27,6 @@ import {
   typeScale,
 } from '../theme/theme';
 import { formatGap } from '../types/dhikr';
-
-async function ensureNotificationPermission(): Promise<void> {
-  if (Platform.OS !== 'android' || Number(Platform.Version) < 33) return;
-  try {
-    await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
-    );
-  } catch {
-    // The session still runs without the notification permission.
-  }
-}
 
 export default function DhikrScreen() {
   const router = useRouter();
@@ -53,7 +41,15 @@ export default function DhikrScreen() {
   const resumeSession = useDhikrStore((state) => state.resumeSession);
   const resetSession = useDhikrStore((state) => state.resetSession);
 
-  const showingSession = session.status !== 'idle' && session.recordingId != null;
+  const showingSession =
+    session.mode === 'single' &&
+    session.status !== 'idle' &&
+    session.recordingId != null;
+  const flowActive =
+    session.mode === 'flow' &&
+    session.status !== 'idle' &&
+    session.flowId != null;
+  const activeFlowId = flowActive ? session.flowId : null;
   const lookupId = showingSession ? session.recordingId : activeId;
   const active = recordings.find((item) => item.id === lookupId) ?? null;
 
@@ -126,7 +122,7 @@ export default function DhikrScreen() {
     );
   }
 
-  const title = active?.name ?? 'Dhikr';
+  const title = flowActive ? 'Dhikr' : active?.name ?? 'Dhikr';
 
   return (
     <ScreenBackground>
@@ -146,8 +142,37 @@ export default function DhikrScreen() {
       >
         <ScreenHeader title={title} />
 
-        <View style={[styles.body, active ? null : styles.bodyCentered]}>
-          {active ? (
+        <View
+          style={[
+            styles.body,
+            active || flowActive ? null : styles.bodyCentered,
+          ]}
+        >
+          {activeFlowId ? (
+            <View style={styles.flowCard}>
+              <Text style={styles.flowKicker}>Flow in progress</Text>
+              <Text style={styles.flowName} numberOfLines={2}>
+                {session.flowName || 'Your flow'}
+              </Text>
+              <Text style={styles.flowMeta}>
+                {session.status === 'playing'
+                  ? 'Playing'
+                  : session.status === 'paused'
+                    ? 'Paused'
+                    : session.status === 'completed'
+                      ? 'Complete'
+                      : 'Stopped'}{' '}
+                · Recording {session.itemIndex + 1} of {session.itemCount}
+              </Text>
+              <PrimaryButton
+                label="Open flow player"
+                variant="tonal"
+                icon="layers"
+                onPress={() => router.push(`/flow-run?id=${activeFlowId}`)}
+                style={styles.stretch}
+              />
+            </View>
+          ) : active ? (
             <>
               <CounterRing
                 count={count}
@@ -294,6 +319,42 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.inkMuted,
     includeFontPadding: false,
+  },
+  flowCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: colors.hairlineStrong,
+    padding: layout.pagePadding,
+    gap: spacing.xxs,
+    ...elevation.card,
+  },
+  flowKicker: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '700',
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+    color: colors.inkMuted,
+    includeFontPadding: false,
+  },
+  flowName: {
+    fontSize: typeScale.name,
+    lineHeight: leading.name,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+    color: colors.ink,
+    includeFontPadding: false,
+  },
+  flowMeta: {
+    marginTop: spacing.xxs,
+    marginBottom: spacing.xs,
+    fontSize: typeScale.caption,
+    lineHeight: leading.caption,
+    fontWeight: '600',
+    color: colors.inkMuted,
+    includeFontPadding: false,
+    fontVariant: ['tabular-nums'],
   },
   emptyCard: {
     backgroundColor: colors.surface,

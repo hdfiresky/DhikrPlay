@@ -5,13 +5,16 @@ import {
   DEFAULT_SETTINGS,
   DhikrRecording,
 } from '../types/dhikr';
+import { DhikrFlow, FlowItem } from '../types/flow';
 
 const RECORDINGS_KEY = 'dhikr.recordings.v1';
+const FLOWS_KEY = 'dhikr.flows.v1';
 const SETTINGS_KEY = 'dhikr.settings.v1';
 const ACTIVE_KEY = 'dhikr.active.v1';
 
 export type PersistedAppState = {
   recordings: DhikrRecording[];
+  flows: DhikrFlow[];
   settings: AppSettings;
   activeId: string | null;
 };
@@ -31,9 +34,35 @@ function isRecording(value: unknown): value is DhikrRecording {
   );
 }
 
+function isFlowItem(value: unknown): value is FlowItem {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.id === 'string' &&
+    typeof item.recordingId === 'string' &&
+    typeof item.repetitions === 'number' &&
+    item.repetitions >= 1 &&
+    typeof item.pauseMs === 'number' &&
+    item.pauseMs >= 0
+  );
+}
+
+function isFlow(value: unknown): value is DhikrFlow {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.id === 'string' &&
+    typeof item.name === 'string' &&
+    Array.isArray(item.items) &&
+    typeof item.createdAt === 'number' &&
+    typeof item.updatedAt === 'number'
+  );
+}
+
 export async function loadAppState(): Promise<PersistedAppState> {
-  const [rawRecordings, rawSettings, activeId] = await Promise.all([
+  const [rawRecordings, rawFlows, rawSettings, activeId] = await Promise.all([
     Storage.getItemAsync(RECORDINGS_KEY),
+    Storage.getItemAsync(FLOWS_KEY),
     Storage.getItemAsync(SETTINGS_KEY),
     Storage.getItemAsync(ACTIVE_KEY),
   ]);
@@ -47,6 +76,27 @@ export async function loadAppState(): Promise<PersistedAppState> {
       }
     } catch {
       recordings = [];
+    }
+  }
+
+  const recordingIds = new Set(recordings.map((item) => item.id));
+
+  let flows: DhikrFlow[] = [];
+  if (rawFlows) {
+    try {
+      const parsed = JSON.parse(rawFlows);
+      if (Array.isArray(parsed)) {
+        flows = parsed
+          .filter(isFlow)
+          .map((flow) => ({
+            ...flow,
+            items: flow.items
+              .filter(isFlowItem)
+              .filter((item) => recordingIds.has(item.recordingId)),
+          }));
+      }
+    } catch {
+      flows = [];
     }
   }
 
@@ -65,13 +115,17 @@ export async function loadAppState(): Promise<PersistedAppState> {
       ? activeId
       : recordings[0]?.id ?? null;
 
-  return { recordings, settings, activeId: validActive };
+  return { recordings, flows, settings, activeId: validActive };
 }
 
 export async function persistRecordings(
   recordings: DhikrRecording[],
 ): Promise<void> {
   await Storage.setItemAsync(RECORDINGS_KEY, JSON.stringify(recordings));
+}
+
+export async function persistFlows(flows: DhikrFlow[]): Promise<void> {
+  await Storage.setItemAsync(FLOWS_KEY, JSON.stringify(flows));
 }
 
 export async function persistSettings(settings: AppSettings): Promise<void> {

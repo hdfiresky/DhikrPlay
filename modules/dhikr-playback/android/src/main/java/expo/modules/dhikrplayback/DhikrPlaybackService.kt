@@ -22,7 +22,13 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
+import java.io.File
 
+/**
+ * Owns the whole playback loop. A single dhikr is the degenerate flow of one
+ * step; a flow is an ordered list of steps, each with its own repetitions and
+ * pause. Everything that must survive screen-off and backgrounding lives here.
+ */
 class DhikrPlaybackService : Service() {
 
   private enum class Status(val wire: String) {
@@ -45,8 +51,13 @@ class DhikrPlaybackService : Service() {
 
   private var status = Status.IDLE
   private var phase = Phase.IDLE
-  private var count = 0
-  private var config: SessionConfig? = null
+  private var mode = MODE_SINGLE
+  private var singleConfig: SessionConfig? = null
+  private var flowConfig: FlowConfig? = null
+  private var stepIndex = 0
+  private var repInStep = 0
+  private var flowDone = 0
+  private var flowTotal: Int? = null
   private var errorMessage: String? = null
 
   private var cycleToken = 0
@@ -71,6 +82,17 @@ class DhikrPlaybackService : Service() {
     }
   }
 
+  private val steps: List<FlowStep>
+    get() = flowConfig?.steps ?: emptyList()
+
+  private fun isFlow(): Boolean = mode == MODE_FLOW
+
+  private fun currentStep(): FlowStep? = steps.getOrNull(stepIndex)
+
+  /** Rounds completed before `index`; makes overall progress position-based. */
+  private fun completedRepsBefore(index: Int): Int =
+    steps.take(index.coerceAtLeast(0)).sumOf { it.repetitions ?: 0 }
+
   override fun onCreate() {
     super.onCreate()
     SessionBus.serviceRunning = true
@@ -82,7 +104,7 @@ class DhikrPlaybackService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action != ACTION_START) {
+    if (intent?.action != ACTION_START && intent?.action != ACTION_START_FLOW) {
       hydrateFromPrefs()
     }
     when (intent?.action) {
@@ -94,6 +116,16 @@ class DhikrPlaybackService : Service() {
         }
         startForegroundCompat(buildNotification())
         beginSession(cfg)
+      }
+
+      ACTION_START_FLOW -> {
+        val cfg = FlowConfig.fromIntent(intent)
+        if (cfg == null) {
+          fail("Flow settings are invalid")
+          return START_NOT_STICKY
+        }
+        startForegroundCompat(buildNotification())
+        beginFlow(cfg)
       }
 
       ACTION_PAUSE -> {
@@ -128,6 +160,24 @@ class DhikrPlaybackService : Service() {
         }
       }
 
+      ACTION_SKIP -> {
+        if (status == Status.PLAYING || status == Status.PAUSED) {
+          startForegroundCompat(buildNotification())
+          skipStep()
+        } else {
+          stopSelf()
+        }
+      }
+
+      ACTION_PREVIOUS -> {
+        if (status == Status.PLAYING || status == Status.PAUSED) {
+          startForegroundCompat(buildNotification())
+          previousStep()
+        } else {
+          stopSelf()
+        }
+      }
+
       ACTION_RESET, ACTION_STOP -> resetSession()
 
       null -> restoreIfNeeded()
@@ -157,12 +207,45 @@ class DhikrPlaybackService : Service() {
   // ---------------------------------------------------------------- session
 
   private fun beginSession(cfg: SessionConfig) {
+    mode = MODE_SINGLE
+    singleConfig = cfg
+    flowConfig = FlowConfig(
+      flowId = "",
+      title = cfg.title,
+      steps = listOf(
+        FlowStep(
+          recordingId = cfg.recordingId,
+          title = cfg.title,
+          filePath = cfg.filePath,
+          repetitions = cfg.target,
+          intervalMs = cfg.intervalMs,
+        ),
+      ),
+      vibrate = cfg.vibrate,
+    )
+    stepIndex = 0
+    repInStep = 0
+    flowDone = 0
+    flowTotal = cfg.target
+    startEngine()
+  }
+
+  private fun beginFlow(cfg: FlowConfig) {
+    mode = MODE_FLOW
+    singleConfig = null
+    flowConfig = cfg
+    stepIndex = 0
+    repInStep = 0
+    flowDone = 0
+    flowTotal = flowTotalOf(cfg.steps)
+    startEngine()
+  }
+
+  private fun startEngine() {
     cycleToken += 1
     handler.removeCallbacksAndMessages(null)
     releasePlayer()
 
-    config = cfg
-    count = 0
     status = Status.PLAYING
     phase = Phase.CLIP
     errorMessage = null
@@ -173,20 +256,25 @@ class DhikrPlaybackService : Service() {
     updateMediaSession(PlaybackState.STATE_PLAYING)
     publishAndPersist()
     updateNotification()
+    val first = currentStep()
     android.util.Log.d(
       "DhikrPlayback",
-      "clip=${cfg.filePath} bytes=${java.io.File(cfg.filePath).length()} intervalMs=${cfg.intervalMs} target=${cfg.target}",
+      "mode=$mode items=${steps.size} first=${first?.title} bytes=${first?.filePath?.let { File(it).length() }} intervalMs=${first?.intervalMs} reps=${first?.repetitions}",
     )
     handler.postDelayed({ playClip() }, 250)
   }
 
   private fun playClip() {
-    val cfg = config ?: return
+    val step = currentStep() ?: run {
+      fail("There is nothing left to play")
+      return
+    }
     if (status != Status.PLAYING) return
 
     phase = Phase.CLIP
     val token = cycleToken + 1
     cycleToken = token
+    updateMediaSession(PlaybackState.STATE_PLAYING)
     publishAndPersist()
     updateNotification()
 
@@ -195,7 +283,7 @@ class DhikrPlaybackService : Service() {
       val mp = MediaPlayer()
       mp.setAudioAttributes(clipAttributes)
       mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
-      mp.setDataSource(cfg.filePath)
+      mp.setDataSource(step.filePath)
       mp.setOnPreparedListener { prepared ->
         if (token == cycleToken && status == Status.PLAYING && phase == Phase.CLIP) {
           prepared.start()
@@ -220,32 +308,44 @@ class DhikrPlaybackService : Service() {
   }
 
   private fun onClipCompleted() {
-    val cfg = config ?: return
-    count += 1
-    if (cfg.vibrate) vibrateTick()
+    val step = currentStep() ?: return
+    repInStep += 1
+    flowDone = completedRepsBefore(stepIndex) + repInStep
+    if (flowConfig?.vibrate == true) vibrateTick()
     // Persist the count immediately so a crash cannot lose it.
     persist()
     publish()
     updateNotification()
 
-    val final = cfg.target != null && count >= cfg.target!!
-    if (final) {
-      completeSession()
+    val planned = step.repetitions
+    val stepDone = planned != null && repInStep >= planned
+    if (!stepDone) {
+      startGap(step.intervalMs, advance = false)
+      return
+    }
+
+    if (isFlow() && stepIndex < steps.lastIndex) {
+      startGap(step.intervalMs, advance = true)
     } else {
-      startGap()
+      completeSession()
     }
   }
 
-  private fun startGap() {
+  private fun startGap(intervalMs: Long, advance: Boolean) {
     if (status != Status.PLAYING) return
     phase = Phase.GAP
     publishAndPersist()
     updateNotification()
     handler.postDelayed({
       if (status == Status.PLAYING && phase == Phase.GAP) {
+        if (advance) {
+          stepIndex += 1
+          repInStep = 0
+          flowDone = completedRepsBefore(stepIndex)
+        }
         playClip()
       }
-    }, config?.intervalMs ?: 200L)
+    }, intervalMs.coerceIn(0L, 3000L))
   }
 
   private fun completeSession() {
@@ -258,7 +358,7 @@ class DhikrPlaybackService : Service() {
     abandonAudioFocus()
     mediaSession?.isActive = false
     updateMediaSession(PlaybackState.STATE_STOPPED)
-    if (config?.vibrate == true) vibrateCompletion()
+    if (flowConfig?.vibrate == true) vibrateCompletion()
     persist()
     publish()
     updateNotification()
@@ -288,15 +388,34 @@ class DhikrPlaybackService : Service() {
 
   private fun resumeSession() {
     if (status == Status.COMPLETED) {
-      val cfg = config ?: return
-      beginSession(cfg)
+      if (isFlow()) {
+        val cfg = flowConfig ?: return
+        beginFlow(cfg)
+      } else {
+        val cfg = singleConfig ?: return
+        beginSession(cfg)
+      }
       return
     }
     if (status != Status.PAUSED) return
-    val cfg = config ?: run {
+    if (steps.isEmpty()) {
       status = Status.IDLE
       stopSelf()
       return
+    }
+
+    // A pause can land in the gap after an item's final round. Resuming must
+    // advance to the next recording instead of replaying the finished one.
+    val planned = currentStep()?.repetitions
+    if (isFlow() && planned != null && repInStep >= planned) {
+      if (stepIndex < steps.lastIndex) {
+        stepIndex += 1
+        repInStep = 0
+        flowDone = completedRepsBefore(stepIndex)
+      } else {
+        completeSession()
+        return
+      }
     }
 
     status = Status.PLAYING
@@ -311,14 +430,75 @@ class DhikrPlaybackService : Service() {
     handler.postDelayed({ playClip() }, 300)
   }
 
+  private fun skipStep() {
+    if (!isFlow() || steps.isEmpty()) return
+    if (status != Status.PLAYING && status != Status.PAUSED) return
+
+    cycleToken += 1
+    handler.removeCallbacksAndMessages(null)
+    releasePlayer()
+
+    if (stepIndex >= steps.lastIndex) {
+      flowDone = flowTotal ?: flowDone
+      completeSession()
+      return
+    }
+
+    stepIndex += 1
+    repInStep = 0
+    flowDone = completedRepsBefore(stepIndex)
+    errorMessage = null
+    if (status == Status.PLAYING) {
+      phase = Phase.CLIP
+      publishAndPersist()
+      updateNotification()
+      playClip()
+    } else {
+      phase = Phase.IDLE
+      updateMediaSession(PlaybackState.STATE_PAUSED)
+      publishAndPersist()
+      updateNotification()
+    }
+  }
+
+  private fun previousStep() {
+    if (!isFlow() || steps.isEmpty()) return
+    if (status != Status.PLAYING && status != Status.PAUSED) return
+
+    cycleToken += 1
+    handler.removeCallbacksAndMessages(null)
+    releasePlayer()
+
+    if (stepIndex > 0) stepIndex -= 1
+    repInStep = 0
+    flowDone = completedRepsBefore(stepIndex)
+    errorMessage = null
+    if (status == Status.PLAYING) {
+      phase = Phase.CLIP
+      publishAndPersist()
+      updateNotification()
+      playClip()
+    } else {
+      phase = Phase.IDLE
+      updateMediaSession(PlaybackState.STATE_PAUSED)
+      publishAndPersist()
+      updateNotification()
+    }
+  }
+
   private fun resetSession() {
     cycleToken += 1
     handler.removeCallbacksAndMessages(null)
     releasePlayer()
     status = Status.IDLE
     phase = Phase.IDLE
-    count = 0
-    config = null
+    mode = MODE_SINGLE
+    singleConfig = null
+    flowConfig = null
+    stepIndex = 0
+    repInStep = 0
+    flowDone = 0
+    flowTotal = null
     errorMessage = null
     releaseWakeLock()
     abandonAudioFocus()
@@ -351,7 +531,9 @@ class DhikrPlaybackService : Service() {
   private fun hydrateFromPrefs() {
     if (status != Status.IDLE) return
     val prefs = getSharedPreferences("dhikr_session", Context.MODE_PRIVATE)
-    val cfg = SessionConfig.fromJson(prefs.getString("config", null)) ?: return
+    val savedMode = prefs.getString("mode", MODE_SINGLE) ?: MODE_SINGLE
+    val savedSingle = SessionConfig.fromJson(prefs.getString("config", null))
+    val savedFlow = FlowConfig.fromJson(prefs.getString("flow", null))
     val mapped = when (prefs.getString("status", "idle")) {
       "playing" -> Status.PLAYING
       "paused" -> Status.PAUSED
@@ -360,63 +542,97 @@ class DhikrPlaybackService : Service() {
       else -> Status.IDLE
     }
     if (mapped == Status.IDLE) return
-    config = cfg
-    count = prefs.getInt("count", 0)
+
+    if (savedMode == MODE_FLOW && savedFlow != null) {
+      mode = MODE_FLOW
+      singleConfig = null
+      flowConfig = savedFlow
+      stepIndex = prefs.getInt("itemIndex", 0).coerceIn(0, savedFlow.steps.lastIndex)
+      repInStep = prefs.getInt("count", 0)
+      flowDone = completedRepsBefore(stepIndex) + repInStep
+      flowTotal = flowTotalOf(savedFlow.steps)
+    } else if (savedSingle != null) {
+      mode = MODE_SINGLE
+      singleConfig = savedSingle
+      flowConfig = null
+      stepIndex = 0
+      repInStep = prefs.getInt("count", 0)
+      flowDone = repInStep
+      flowTotal = savedSingle.target
+    } else {
+      return
+    }
     status = mapped
     phase = Phase.IDLE
   }
 
   private fun restoreIfNeeded() {
-    val prefs = getSharedPreferences("dhikr_session", Context.MODE_PRIVATE)
-    val savedStatus = prefs.getString("status", "idle")
-    val savedConfig = SessionConfig.fromJson(prefs.getString("config", null))
+    hydrateFromPrefs()
 
-    if (savedStatus == "playing" && savedConfig != null && java.io.File(savedConfig.filePath).exists()) {
-      config = savedConfig
-      count = prefs.getInt("count", 0)
-      if (savedConfig.target != null && count >= savedConfig.target!!) {
-        count = savedConfig.target!!
-        status = Status.COMPLETED
-        phase = Phase.IDLE
-        persist()
-        publish()
-        stopSelf()
+    if (status == Status.PLAYING) {
+      val valid = steps.isNotEmpty() && steps.all { File(it.filePath).exists() }
+      if (valid) {
+        phase = Phase.CLIP
+        acquireWakeLock()
+        requestAudioFocus()
+        mediaSession?.isActive = true
+        updateMediaSession(PlaybackState.STATE_PLAYING)
+        startForegroundCompat(buildNotification())
+        publishAndPersist()
+        handler.postDelayed({ playClip() }, 500)
         return
       }
-      status = Status.PLAYING
-      phase = Phase.CLIP
-      acquireWakeLock()
-      requestAudioFocus()
-      mediaSession?.isActive = true
-      updateMediaSession(PlaybackState.STATE_PLAYING)
-      startForegroundCompat(buildNotification())
-      publishAndPersist()
-      handler.postDelayed({ playClip() }, 500)
-    } else {
-      SessionBus.publish(SessionBus.loadPersisted(this))
+      status = Status.PAUSED
+      phase = Phase.IDLE
+      persist()
+      publish()
+      stopForeground(STOP_FOREGROUND_REMOVE)
       stopSelf()
+      return
     }
+
+    SessionBus.publish(SessionBus.loadPersisted(this))
+    stopSelf()
   }
 
   // ------------------------------------------------------------ persistence
 
-  private fun snapshot(): SessionSnapshot = SessionSnapshot(
-    status = status.wire,
-    phase = phase.wire,
-    count = count,
-    target = config?.target,
-    recordingId = config?.recordingId,
-    title = config?.title ?: "",
-    ttsAvailable = false,
-    error = errorMessage,
-  )
+  private fun snapshot(): SessionSnapshot {
+    val step = currentStep()
+    return SessionSnapshot(
+      status = status.wire,
+      phase = phase.wire,
+      count = repInStep,
+      target = step?.repetitions,
+      recordingId = step?.recordingId,
+      title = step?.title ?: "",
+      ttsAvailable = false,
+      error = errorMessage,
+      mode = if (isFlow()) MODE_FLOW else MODE_SINGLE,
+      flowId = if (isFlow()) flowConfig?.flowId?.takeIf { it.isNotBlank() } else null,
+      flowName = if (isFlow()) flowConfig?.title ?: "" else "",
+      itemIndex = if (steps.isEmpty()) 0 else stepIndex.coerceIn(0, steps.lastIndex),
+      itemCount = steps.size,
+      flowDone = flowDone,
+      flowTotal = if (isFlow()) flowTotal else step?.repetitions,
+    )
+  }
 
   private fun publish() {
     SessionBus.publish(snapshot())
   }
 
   private fun persist() {
-    SessionBus.persist(this, config, status.wire, count, false)
+    SessionBus.persist(
+      context = this,
+      config = if (mode == MODE_SINGLE) singleConfig else null,
+      flow = if (mode == MODE_FLOW) flowConfig else null,
+      mode = mode,
+      status = status.wire,
+      count = repInStep,
+      itemIndex = stepIndex,
+      flowDone = flowDone,
+    )
   }
 
   private fun publishAndPersist() {
@@ -440,6 +656,14 @@ class DhikrPlaybackService : Service() {
         override fun onStop() {
           handler.post { resetSession() }
         }
+
+        override fun onSkipToNext() {
+          handler.post { skipStep() }
+        }
+
+        override fun onSkipToPrevious() {
+          handler.post { previousStep() }
+        }
       })
       isActive = false
     }
@@ -447,21 +671,25 @@ class DhikrPlaybackService : Service() {
 
   private fun updateMediaSession(state: Int) {
     val session = mediaSession ?: return
-    val cfg = config
+    val step = currentStep()
     session.setMetadata(
       MediaMetadata.Builder()
-        .putString(MediaMetadata.METADATA_KEY_TITLE, cfg?.title ?: "Dhikr")
-        .putString(MediaMetadata.METADATA_KEY_ARTIST, "DhikrPlay")
+        .putString(MediaMetadata.METADATA_KEY_TITLE, step?.title ?: "Dhikr")
+        .putString(
+          MediaMetadata.METADATA_KEY_ARTIST,
+          if (isFlow()) flowConfig?.title?.takeIf { it.isNotBlank() } ?: "Flow" else "DhikrPlay",
+        )
         .build()
     )
+    val actions = PlaybackState.ACTION_PLAY or
+      PlaybackState.ACTION_PAUSE or
+      PlaybackState.ACTION_PLAY_PAUSE or
+      PlaybackState.ACTION_STOP or
+      PlaybackState.ACTION_SKIP_TO_NEXT or
+      PlaybackState.ACTION_SKIP_TO_PREVIOUS
     session.setPlaybackState(
       PlaybackState.Builder()
-        .setActions(
-          PlaybackState.ACTION_PLAY or
-            PlaybackState.ACTION_PAUSE or
-            PlaybackState.ACTION_PLAY_PAUSE or
-            PlaybackState.ACTION_STOP
-        )
+        .setActions(actions)
         .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (state == PlaybackState.STATE_PLAYING) 1f else 0f)
         .build()
     )
@@ -571,15 +799,31 @@ class DhikrPlaybackService : Service() {
   }
 
   private fun buildNotification(): Notification {
-    val title = config?.title?.takeIf { it.isNotBlank() } ?: "Dhikr"
-    val target = config?.target
-    val counter = if (target != null) "$count / $target" else "$count · no limit"
+    val step = currentStep()
+    val title = step?.title?.takeIf { it.isNotBlank() } ?: "Dhikr"
+    val planned = step?.repetitions
+    val counter = if (planned != null) "$repInStep / $planned" else "$repInStep · no limit"
     val subtitle = when (status) {
       Status.PLAYING -> "Playing"
       Status.PAUSED -> "Paused"
       Status.COMPLETED -> "Completed"
       Status.ERROR -> errorMessage ?: "Error"
       Status.IDLE -> "Ready"
+    }
+    val detail = buildString {
+      if (isFlow()) {
+        append(flowConfig?.title?.takeIf { it.isNotBlank() } ?: "Flow")
+        append(" · ")
+        append("${stepIndex + 1}/${steps.size}")
+        flowTotal?.let {
+          append(" · ")
+          append("$flowDone/$it")
+        }
+        append(" · ")
+      }
+      append(if (planned != null) "$counter repeats" else counter)
+      append(" · ")
+      append(subtitle)
     }
 
     val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -590,7 +834,7 @@ class DhikrPlaybackService : Service() {
 
     builder
       .setContentTitle(title)
-      .setContentText("$counter · $subtitle")
+      .setContentText(detail)
       .setSmallIcon(R.drawable.ic_stat_dhikr)
       .setContentIntent(openAppPendingIntent())
       .setOngoing(status == Status.PLAYING || status == Status.PAUSED)
@@ -599,34 +843,48 @@ class DhikrPlaybackService : Service() {
       .setVisibility(Notification.VISIBILITY_PUBLIC)
       .setCategory(Notification.CATEGORY_TRANSPORT)
 
-    when (status) {
-      Status.PLAYING -> builder.addAction(
-        android.R.drawable.ic_media_pause,
-        "Pause",
+    val showControls = status == Status.PLAYING || status == Status.PAUSED
+    val actionCount = mutableListOf<Int>()
+    if (isFlow() && showControls) {
+      builder.addAction(
+        android.R.drawable.ic_media_previous,
+        "Previous",
+        servicePendingIntent(ACTION_PREVIOUS, 3),
+      )
+      actionCount.add(actionCount.size)
+    }
+    if (showControls) {
+      builder.addAction(
+        if (status == Status.PLAYING) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+        if (status == Status.PLAYING) "Pause" else "Resume",
         servicePendingIntent(ACTION_TOGGLE, 1),
       )
-      Status.PAUSED -> builder.addAction(
-        android.R.drawable.ic_media_play,
-        "Resume",
-        servicePendingIntent(ACTION_TOGGLE, 1),
+      actionCount.add(actionCount.size)
+    }
+    if (isFlow() && showControls) {
+      builder.addAction(
+        android.R.drawable.ic_media_next,
+        "Skip",
+        servicePendingIntent(ACTION_SKIP, 4),
       )
-      else -> Unit
+      actionCount.add(actionCount.size)
     }
     builder.addAction(
       android.R.drawable.ic_menu_close_clear_cancel,
       "Stop",
       servicePendingIntent(ACTION_RESET, 2),
     )
+    actionCount.add(actionCount.size)
 
     mediaSession?.let { session ->
-      val compact =
-        if (status == Status.PLAYING || status == Status.PAUSED) intArrayOf(0, 1)
-        else intArrayOf(0)
-      builder.setStyle(
-        Notification.MediaStyle()
-          .setMediaSession(session.sessionToken)
-          .setShowActionsInCompactView(*compact)
-      )
+      val compact = actionCount.take(3).toIntArray()
+      if (compact.isNotEmpty()) {
+        builder.setStyle(
+          Notification.MediaStyle()
+            .setMediaSession(session.sessionToken)
+            .setShowActionsInCompactView(*compact)
+        )
+      }
     }
 
     return builder.build()
@@ -677,16 +935,34 @@ class DhikrPlaybackService : Service() {
     private const val CHANNEL_ID = "dhikr_session"
     private const val NOTIFICATION_ID = 4211
 
+    const val MODE_SINGLE = "single"
+    const val MODE_FLOW = "flow"
+
     const val ACTION_START = "expo.modules.dhikrplayback.START"
+    const val ACTION_START_FLOW = "expo.modules.dhikrplayback.START_FLOW"
     const val ACTION_PAUSE = "expo.modules.dhikrplayback.PAUSE"
     const val ACTION_RESUME = "expo.modules.dhikrplayback.RESUME"
     const val ACTION_TOGGLE = "expo.modules.dhikrplayback.TOGGLE"
     const val ACTION_RESET = "expo.modules.dhikrplayback.RESET"
     const val ACTION_STOP = "expo.modules.dhikrplayback.STOP"
+    const val ACTION_SKIP = "expo.modules.dhikrplayback.SKIP"
+    const val ACTION_PREVIOUS = "expo.modules.dhikrplayback.PREVIOUS"
 
     fun start(context: Context, config: SessionConfig) {
       val intent = Intent(context, DhikrPlaybackService::class.java).apply {
         action = ACTION_START
+        config.putExtras(this)
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        context.startForegroundService(intent)
+      } else {
+        context.startService(intent)
+      }
+    }
+
+    fun startFlow(context: Context, config: FlowConfig) {
+      val intent = Intent(context, DhikrPlaybackService::class.java).apply {
+        action = ACTION_START_FLOW
         config.putExtras(this)
       }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

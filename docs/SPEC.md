@@ -1,6 +1,6 @@
 # DhikrPlay — Product & Technical Specification
 
-**Version:** 1.0 · **Status:** build-ready · **Platform:** Android (React Native + Expo SDK 58)
+**Version:** 1.1 · **Status:** build-ready · **Platform:** Android (React Native + Expo SDK 58)
 **Scope:** local, offline-first, single-user. No backend, no accounts, no speech recognition.
 
 ---
@@ -12,6 +12,11 @@ repeat loop while a large on-screen counter tracks each completed repetition.
 It is designed for hands-busy, eyes-busy moments (cooking, cleaning, folding
 laundry) and for older users who should never have to read a busy screen or tap
 tiny buttons.
+
+**Flows** extend the same engine to a personal sequence: several saved
+recordings — short dhikr, or longer Surah and Dua clips — play one after another,
+each with its own rounds and pause, while one overall progress bar shows how far
+through the sequence the session is.
 
 **One-line pitch:** *Record your dhikr once. Enter how many rounds. The phone
 repeats it and counts for you, even with the screen off.*
@@ -30,17 +35,20 @@ shown, not announced.
   being destroyed.
 - Target count or unlimited; pause between rounds from 0 to 3 s in 0.1 s steps.
 - Multiple saved recordings, reusable and easy to pick again.
-- Pause / resume / reset without losing the current count.
+- Personal **flows**: any order of saved recordings, independent rounds and
+  pause per item, drag-and-drop reordering.
+- Pause / resume / reset without losing the current count; flows add skip and
+  previous.
 - Large, calm, monochrome UI usable at 1.3× font scale.
 
-### 1.2 Non-goals (v1)
+### 1.2 Non-goals (v1.1)
 
 - Counting the user's live voice / speech recognition.
 - Spoken count announcements (deliberately removed: the counter is visual).
 - iOS, web, tablets, wearables.
 - Cloud sync, accounts, analytics, ads, crash reporting.
 - Sharing recordings or exporting audio.
-- Chained multi-dhikr programs, prayer times, Quran, qibla.
+- Prayer times, Quran reader, qibla.
 - Play Store release; distribution is a sideloaded APK.
 
 ---
@@ -82,8 +90,15 @@ Design consequences:
 | FR-12 | Session survives process/activity loss | Service restores config + count and resumes after an OS restart while running (best effort, `START_STICKY`) |
 | FR-13 | Ongoing notification | Shows dhikr name, count/target, pause/resume and stop actions; opens app |
 | FR-14 | Fully offline | No network calls; works in airplane mode |
-| FR-15 | Delete a recording | Removes metadata and audio file after confirmation |
+| FR-15 | Delete a recording | Removes metadata and audio file after confirmation; removes its items from flows |
 | FR-16 | Edit a recording | Rename, change target/pause from the Library card |
+| FR-17 | Create / rename / delete a flow | Named flow saved locally; delete asks first and never deletes the recordings |
+| FR-18 | Add existing recordings to a flow | Any library recording, including long Surah/Dua clips; duplicates allowed |
+| FR-19 | Reorder flow items | Drag by the handle; TalkBack move up/down actions work too |
+| FR-20 | Per-item rounds and pause | 1–9999 rounds and 0.0–3.0 s pause, independent for every item |
+| FR-21 | Automatic flow progression | Item plays its rounds, pauses, advances to the next item, completes after the last |
+| FR-22 | Flow controls and progress | Current recording, its repetition count, item position, overall rounds/progress; pause, resume, skip, previous, stop |
+| FR-23 | Flow notification | Previous, pause/resume, skip and stop actions; current recording and flow progress shown |
 
 ### 3.1 Definitions
 
@@ -95,13 +110,19 @@ Design consequences:
 - **Target:** `null` = unlimited; otherwise a positive integer typed by the user.
 - **Completion:** when count reaches target; the service vibrates a completion
   pattern, updates the notification, then stops the foreground service.
+- **Flow:** an ordered list of saved recordings. Each entry is a **flow item**
+  with its own **item rounds** (1–9999) and **item pause** (0–3000 ms). A single
+  dhikr is treated internally as a one-item flow.
+- **Overall progress:** rounds completed across the flow out of the sum of every
+  item's rounds. Skipping an item moves progress to the end of that item.
 
 ---
 
 ## 4. Experience
 
-Two tabs only: **Dhikr** (the session) and **Library**. There is no settings
-screen; every value belongs to the recording it affects.
+Three tabs: **Dhikr** (one recording), **Flows** (saved sequences), and
+**Library** (all recordings). There is no settings screen; every value belongs
+to the recording or flow it affects.
 
 ### 4.1 First run
 
@@ -129,15 +150,44 @@ haptic, state `Complete`, primary button becomes “Start again”.
 Cards show name (with an “In use” badge for the active one), rounds and pause,
 a full-width **Use this dhikr** button, and secondary Change / Delete actions.
 Delete requires confirmation. A “New recording” button sits above the list.
+Deleting a recording removes its items from any flow, so flows never point at a
+missing file.
 
-### 4.4 Visual direction
+### 4.4 Flows
 
-- Strictly monochrome: paper `#F7F7F5`, white surfaces, ink `#0D0D0D` text,
-  neutral borders and grays. No green, teal, gold or warm tints anywhere.
-- Flat surfaces, 1.5 dp ink borders, no tinted shadows or decorative orbs.
+**Flows tab** lists saved flows with their recording count and total rounds.
+“New flow” opens the editor. Each card has **Play this flow**, Edit and Delete.
+A running flow is badged Playing / Paused / Done.
+
+**Editor** (new or existing):
+
+- Name prefilled with the next free default (“My flow”, “My flow 2”, …).
+- “Add recording” opens the library picker; the same recording may be added
+  more than once (for example a short opening and closing dhikr).
+- Each item card shows the recording name, an editable **Rounds** field (1–9999),
+  a **Pause** stepper (0.0–3.0 s, 0.1 s steps, default 0.2 s), and a delete
+  button. Every card is draggable from its handle; TalkBack users get Move up /
+  Move down actions.
+- Save is fixed in the footer and explains what is missing when disabled.
+- Editing a flow that is currently playing stops that session first, so the
+  player never runs a stale order.
+
+**Player** shows the flow name, the current recording title, that recording's
+repetition count (`12 of 33`), the recording position (`Recording 2 of 4`), and
+an overall progress card (`45 / 132 rounds` with a bar). Controls are previous,
+pause/resume, skip, and a quiet stop. The first press is Start flow; completion
+shows “Flow complete” and Start again. Leaving the screen does not stop playback.
+
+### 4.5 Visual direction
+
+- One warm-paper monochrome system: page `#F4F2EC`, surface `#FDFCF9`, ink
+  `#17150F`, muted ink `#5F5B52`, hairline `#E6E2D8`, track `#E9E5DA`. No green,
+  teal, gold or blue anywhere.
+- Cards separate with a hairline plus a low warm shadow, not heavy outlines.
+  Exactly one ink-filled primary action per screen; everything else is tonal.
 - System sans for all UI; dhikr names may be typed in any script and render
   with the platform font.
-- State is communicated with a filled/outlined dot plus a word, never colour.
+- State is communicated with a dot plus a word, never colour alone.
 - No animation that slows reading; count changes get a short scale spring only.
 
 ---
@@ -159,24 +209,32 @@ loop. It also lets the notification remain authoritative when the UI is gone.
 
 ```
 IDLE ──start──▶ PLAYING ──clip complete──▶ GAP ──pause elapsed──▶ PLAYING
-  ▲                │                        │
+  ▲                │                        │        (same item, or next)
   │                │ pause                  │ pause
   │                ▼                        ▼
   └──stop/reset── PAUSED ◀─────────────────┘
-                   │ resume (replay current clip)
+                   │ resume (replay current clip,
+                   │ or advance if the item was already finished)
                    ▼
                  PLAYING
-PLAYING/GAP ──count == target──▶ COMPLETED ──start──▶ IDLE → PLAYING
+PLAYING/GAP ──item rounds reached──▶ next item (GAP → PLAYING)
+PLAYING/GAP ──last item finished──▶ COMPLETED ──start──▶ IDLE → PLAYING
 ```
 
-- **PLAYING:** MediaPlayer plays the clip from position 0. Entry is guarded by
-  a monotonically increasing `cycleToken`; stale completion callbacks are
-  ignored. A completion increments exactly once.
-- **GAP:** `Handler.postDelayed(intervalMs)` then PLAYING. Pause cancels it.
-  `intervalMs` may be 0.
+- **PLAYING:** MediaPlayer plays the current step's clip from position 0. Entry
+  is guarded by a monotonically increasing `cycleToken`; stale completion
+  callbacks are ignored. A completion increments exactly once.
+- **GAP:** `Handler.postDelayed(itemPauseMs)` then either replays the current
+  step or advances to the next flow item. Pause cancels it; `itemPauseMs` may
+  be 0.
 - **PAUSED:** MediaPlayer paused + callbacks removed + wake lock released.
   Count preserved. Resume restarts the *current* clip from 0 (an interrupted
-  clip never counted).
+  clip never counted). If pausing landed in the gap after an item's final
+  round, resume advances to the next item instead of replaying the finished one.
+- **Skip:** cancels the current clip/gap and moves to the next item, or
+  completes the flow when it is the last one. **Previous:** moves back one item
+  and restarts it; at the first item it restarts that item. Overall progress is
+  recomputed from the item position so it can never exceed the flow total.
 - **COMPLETED:** completion haptic; foreground service stops, notification is
   removed; state remains for the UI.
 - **Error:** missing/corrupt file, MediaPlayer failure, service start failure →
@@ -186,6 +244,8 @@ PLAYING/GAP ──count == target──▶ COMPLETED ──start──▶ IDLE �
 
 - Count is incremented on `MediaPlayer.OnCompletion`, not on a timer.
 - If the clip cannot be prepared, no increment.
+- Every flow item has its own pause. The pause runs after each round, including
+  after the last round of an item before the next recording starts.
 - The pause is silent and starts the moment the clip ends; there is no speech
   step between rounds.
 - Vibration tick (40 ms) on every count and a distinct double pulse at
@@ -205,15 +265,17 @@ PLAYING/GAP ──count == target──▶ COMPLETED ──start──▶ IDLE �
 - Permissions: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`,
   `POST_NOTIFICATIONS`, `WAKE_LOCK`, `VIBRATE`, `RECORD_AUDIO` (recording only,
   granted at record time).
-- Partial wake lock held only while PLAYING/ANNOUNCING/GAP; released on
+- Partial wake lock held only while PLAYING/GAP; released on
   pause/stop/completion.
-- Optional platform `MediaSession` + `Notification.MediaStyle` so lock-screen
-  controls work; actions map to pause/resume and stop. Notification:
+- Platform `MediaSession` + `Notification.MediaStyle` so lock-screen controls
+  work; actions map to previous / pause-resume / skip / stop for flows, and
+  pause-resume / stop for a single dhikr. Notification:
   `setOngoing(true)`, `setOnlyAlertOnce(true)`, silent channel, public
-  visibility, big text `SubhanAllah · 12 / 33`.
-- `START_STICKY`; config + count persisted to SharedPreferences on every count
-  and phase change. On service recreation, restore and resume only if the last
-  state was running (not paused/completed/stopped).
+  visibility, content title = current recording, text = flow position + rounds.
+- `START_STICKY`; mode, single/flow config, current item, count and progress
+  persisted to SharedPreferences on every count and phase change. On service
+  recreation, restore and resume only if the last state was running (not
+  paused/completed/stopped).
 - `android:stopWithTask="false"` so swiping the activity away does not kill the
   loop.
 - Android 15 (API 35): audio focus may only be requested while the app is top
@@ -229,6 +291,10 @@ PLAYING/GAP ──count == target──▶ COMPLETED ──start──▶ IDLE �
    round.
 5. On restore, count is trusted; a partially played clip is not counted.
 6. If target ≤ count on start, start from 0 (fresh session).
+7. Flow progress is `rounds before the current item + rounds done in it`, so
+   skip/previous/resume can never push it above the planned total.
+8. Flow item rounds and pause are read from that item only; no global value can
+   leak between items.
 
 ---
 
@@ -249,6 +315,21 @@ type DhikrRecording = {
   updatedAt: number;
 };
 
+type FlowItem = {
+  id: string;             // stable item id, unique inside the flow
+  recordingId: string;    // points at a DhikrRecording
+  repetitions: number;    // 1..9999
+  pauseMs: number;        // 0..3000, 100 ms steps
+};
+
+type DhikrFlow = {
+  id: string;
+  name: string;
+  items: FlowItem[];      // order is the playback order
+  createdAt: number;
+  updatedAt: number;
+};
+
 type Settings = {
   hapticsEnabled: boolean; // default true
 };
@@ -259,13 +340,18 @@ type PersistedState = {
 ```
 
 - Metadata/settings: `expo-sqlite/kv-store` (synchronous, transactional,
-  AsyncStorage-compatible API), one JSON key each.
+  AsyncStorage-compatible API), one JSON key each: `dhikr.recordings.v1`,
+  `dhikr.flows.v1`, `dhikr.settings.v1`, `dhikr.active.v1`.
 - Audio: `.m4a` AAC in `DocumentDirectory/dhikr/`, created via `expo-audio`
   with `directory: 'document'`, copied/renamed to a stable id-based path.
-- Deleting a recording deletes the file (best effort) and clears
-  `activeRecordingId` if needed.
+- Deleting a recording deletes the file (best effort), clears
+  `activeRecordingId` if needed, removes it from every flow, and stops a flow
+  that was using it.
 - Native session persistence: SharedPreferences (`dhikr_session`), keys
-  `config`, `count`, `status`.
+  `config` (single), `flow` (steps JSON), `mode`, `count`, `itemIndex`,
+  `flowDone`, `status`.
+- Flow items referencing a recording that no longer exists are dropped when the
+  app loads, so a flow can never point at a missing file after a restart.
 
 ---
 
@@ -273,22 +359,26 @@ type PersistedState = {
 
 ```
 ┌──────────────────── JS / TypeScript (Expo Router) ──────────────────────┐
-│ src/app/_layout.tsx        stack + bottom tab bar (Dhikr / Library)     │
-│ src/app/index.tsx          session screen                               │
+│ src/app/_layout.tsx        stack + bottom tab bar (Dhikr/Flows/Library) │
+│ src/app/index.tsx          single-dhikr session screen                  │
+│ src/app/flows.tsx          flow list                                    │
+│ src/app/flow.tsx           flow editor (add, drag, rounds, pause)       │
+│ src/app/flow-run.tsx       flow player + overall progress               │
 │ src/app/library.tsx        saved recordings                             │
 │ src/app/record.tsx         record / change (name, rounds, pause, save)  │
 │ src/store/useDhikrStore.ts zustand store, native event subscription     │
-│ src/lib/storage.ts         kv-store metadata + settings                 │
+│ src/lib/storage.ts         kv-store recordings + flows + settings       │
 │ src/lib/nativePlayback.ts  typed wrapper over the Expo module           │
 │ src/theme/                 monochrome tokens, type scale, layout        │
 └───────────────▲──────────────────────────────────▲──────────────────────┘
-                │ events: onSessionUpdate          │ start/pause/resume/
-                │ (status, count, target)          │ reset/getState
+                │ events: onSessionUpdate          │ start/startFlow/
+                │ (mode, item, counts, progress)   │ pause/resume/reset/
+                │                                  │ skip/previous/getState
 ┌───────────────┴──────────────────────────────────┴──────────────────────┐
 │ modules/dhikr-playback (local Expo module, Kotlin)                      │
 │  DhikrPlaybackModule   Expo ModuleDefinition + event bridge             │
-│  DhikrPlaybackService  FGS, notification, MediaSession, actions         │
-│  SessionModels         config, snapshot, bus, SharedPreferences         │
+│  DhikrPlaybackService  FGS, flow steps, notification, MediaSession      │
+│  SessionModels         single/flow config, snapshot, bus, prefs         │
 │  AndroidManifest.xml   permissions + service (merged by autolinking)    │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
@@ -316,12 +406,27 @@ export type SessionStatus =
 export type SessionSnapshot = {
   status: SessionStatus;
   phase: 'idle' | 'clip' | 'gap';
-  count: number;
-  target: number | null;
+  count: number;          // completed rounds of the current recording
+  target: number | null;  // planned rounds of the current recording
   recordingId: string | null;
   title: string;
-  ttsAvailable: boolean; // always false; kept for wire compatibility
+  ttsAvailable: boolean;  // always false; kept for wire compatibility
   error: string | null;
+  mode: 'single' | 'flow';
+  flowId: string | null;
+  flowName: string;
+  itemIndex: number;      // zero-based current recording
+  itemCount: number;
+  flowDone: number;       // position-based rounds completed
+  flowTotal: number | null;
+};
+
+type FlowItemConfig = {
+  recordingId: string;
+  title: string;
+  filePath: string;
+  repetitions: number;    // 1..9999
+  intervalMs: number;     // 0..3000
 };
 
 start(config: {
@@ -332,31 +437,43 @@ start(config: {
   intervalMs: number; // 0..3000
   vibrate: boolean;
 }): Promise<void>;
+startFlow(config: {
+  flowId: string;
+  title: string;
+  items: FlowItemConfig[];
+  vibrate: boolean;
+}): Promise<void>;
 pause(): Promise<void>;
 resume(): Promise<void>;
 reset(): Promise<void>;
 stop(): Promise<void>;
+skip(): Promise<void>;
+previous(): Promise<void>;
 getState(): Promise<SessionSnapshot>;
 // events: onSessionUpdate(SessionSnapshot)
 ```
 
 `stop` = reset + service shutdown; `reset` = count 0, idle, service shutdown
-(the UI treats both as “Reset”).
+(the UI treats both as “Reset”). A single dhikr is converted internally to a
+one-item flow, so both modes share one engine and one set of integrity rules.
 
 ---
 
 ## 8. Accessibility & usability
 
-- English-first copy; left-to-right layout with a centered composition.
+- English-first copy; left-to-right layout with a generous page padding.
 - Count 112–136 sp, `adjustsFontSizeToFit` + `allowFontScaling={false}` on the
   numeral so it never clips; all other text ≥ 16 sp and scales with the system
-  font size.
-- Primary control 90 dp; secondary controls 64 dp; header pills 60 dp.
-- Contrast ≥ 4.5:1 for text, ≥ 3:1 for large text; monochrome only.
+  font size (the fixed-height flow cards keep their labels and numerals at a
+  stable size so drag geometry cannot break).
+- Primary actions 64 dp tall, secondary 56 dp, stepper keys 56 dp, flow drag
+  handle and delete 56 dp. Nothing actionable is below 56 dp.
+- Contrast ≈ 16.5:1 ink on paper and ≈ 6:1 muted ink on paper; monochrome only.
 - TalkBack labels on every control; state is a dot plus a word, not colour.
+  Flow drag handles expose Move up / Move down actions as a non-drag path.
 - Haptics respect the native default; there is no toggle in the UI.
 - No timeouts, no auto-navigation, no double-tap-only actions.
-- Destructive delete uses an explicit confirmation.
+- Destructive delete (recording or flow) uses an explicit confirmation.
 
 ---
 
@@ -402,6 +519,16 @@ logcat.
 | T18 | Airplane mode | Full session works |
 | T19 | Mic permission denied | Clear English explanation, can retry |
 | T20 | Pause 0.0 s and 0.2 s | Clips run back-to-back / 0.2 s apart, settings persist |
+| T21 | Create a flow with 2 recordings | Names, item rounds and pauses persist after app restart |
+| T22 | Drag reorder / TalkBack move | Order changes, saves, and playback follows the new order |
+| T23 | Flow progression | Item 1 plays its rounds → pause → item 2; completes after the last round |
+| T24 | Flow per-item settings | Different rounds and pauses are honoured for each item |
+| T25 | Flow skip / previous | Skip advances or completes at the last item; previous restarts the prior item |
+| T26 | Flow pause during an item gap | Resume advances to the next item instead of replaying the finished one |
+| T27 | Flow overall progress | Never exceeds the planned total after skip, previous and resume |
+| T28 | Flow notification | Previous / pause / skip / stop work without opening the app |
+| T29 | Screen off during a flow | Flow advances, count and notification stay live |
+| T30 | Delete a recording used by a flow | Item disappears from the flow; active flow stops safely |
 
 Evidence: screenshots in `docs/evidence/`, logcat excerpts in `docs/evidence/`,
 and a short report appended to `docs/TASKS.md`.
@@ -429,10 +556,11 @@ The release APK embeds the JS bundle, so no Metro is needed on the emulator.
 | Emulator mic silent | Cannot verify audio content | `DhikrPlayback` log line reports clip byte size; verify file + duration; note host-audio requirement |
 | Low-RAM build machine | Gradle/native OOM kills the VM | Single worker, 1.2 GB Gradle heap, no parallel builds |
 | Custom native module build issues | No APK | Keep module minimal, build early, use local SDK, validate manifest merge |
+| Flow progress drifts after skip/previous | Misleading progress | Progress is derived from item position + rounds in that item, clamped by the total; T27 |
 
 ---
 
-## 12. Acceptance criteria (v1)
+## 12. Acceptance criteria (v1.1)
 
 - [ ] First run → recorded dhikr playing in under 90 s.
 - [ ] 20 repetitions: count exactly 20, one increment per completed clip.
@@ -447,4 +575,10 @@ The release APK embeds the JS bundle, so no Metro is needed on the emulator.
 - [ ] Airplane mode: full session works.
 - [ ] 1.3× font scale: nothing clipped.
 - [ ] Delete removes the audio file.
-- [ ] `npx tsc --noEmit` clean.
+- [ ] Create/edit/delete a flow; items keep their own rounds and pause.
+- [ ] Drag-and-drop reorder (and TalkBack move actions) persist.
+- [ ] A flow advances automatically through its recordings and completes.
+- [ ] Skip, previous, pause and resume work in the app and notification.
+- [ ] Overall flow progress is accurate and never exceeds the total.
+- [ ] Flow playback survives screen-off and backgrounding.
+- [ ] `npx tsc --noEmit` clean; Kotlin release build successful.
