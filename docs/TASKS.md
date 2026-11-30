@@ -191,6 +191,14 @@ Directory: `modules/dhikr-playback/`.
       RAM left for the emulator; release authorized on static checks. Re-run on
       a real phone or a machine with free RAM.
 - [x] **P8.10** Version 1.1.0 (`versionCode` 2), docs and release notes updated.
+- [x] **P8.11** 1.1.1 fix: the editor stayed unscrollable after one touch on a
+      drag handle because the dragged card was unmounted mid-gesture and
+      `dragFrom` never cleared. The card now stays mounted (dimmed landing slot
+      plus a follow-the-finger overlay), page scrolling is never disabled, and
+      the picker sheet list shrinks/scrolls inside its max height. Reproduced
+      the stuck state on the emulator before the fix; on-device re-check of the
+      fixed build is still pending (emulator could not stay up under the build
+      memory budget).
 
 ## P7 — Finish
 
@@ -218,3 +226,7 @@ Directory: `modules/dhikr-playback/`.
 | 2026-12-01 | v1.1.0 Kotlin compile | PASS | `:dhikr-playback:compileReleaseKotlin` → `BUILD SUCCESSFUL` |
 | 2026-12-01 | v1.1.0 APKs | PASS | both APKs report `versionName=1.1.0 versionCode=2`, 0 zero-byte resources, 21 lib entries; JS bundle contains `Flow progress`, `Add a recording`, `flow-run` |
 | 2026-12-01 | T21–T30 flow device tests | NOT RUN | emulator not booted: host/WSL memory exhausted after the native builds; release authorized on static checks. Re-run on real hardware |
+| 2026-12-01 | Flow editor stuck scroll (pre-fix repro) | FAIL | emulator: one swipe on a drag handle left the list unscrollable and the reorder dead until the screen closed |
+| 2026-12-01 | v1.1.1 typecheck | PASS | `npx tsc --noEmit` → `TSC_EXIT=0` |
+| 2026-12-01 | v1.1.1 APKs | PASS | both report `versionName=1.1.1 versionCode=3`, 0 zero-byte resources, 21 lib entries, identical 2.6 MB bundle |
+| 2026-12-01 | v1.1.1 fixed-build device re-check | NOT RUN | release requested immediately after the fix; scroll/drag re-check on real hardware is the remaining step |

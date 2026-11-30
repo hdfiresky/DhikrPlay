@@ -168,6 +168,12 @@ A running flow is badged Playing / Paused / Done.
   a **Pause** stepper (0.0–3.0 s, 0.1 s steps, default 0.2 s), and a delete
   button. Every card is draggable from its handle; TalkBack users get Move up /
   Move down actions.
+- The editor scrolls normally. Only the handle starts a drag; a drag (finished,
+  cancelled or interrupted) never leaves the page unscrollable. While dragging,
+  the card's slot stays dimmed as a landing preview and the picked-up card
+  follows the finger.
+- The “Add a recording” picker list scrolls on its own inside the sheet, so a
+  long library never hides recordings or the Close button.
 - Save is fixed in the footer and explains what is missing when disabled.
 - Editing a flow that is currently playing stops that session first, so the
   player never runs a stale order.
@@ -529,6 +535,8 @@ logcat.
 | T28 | Flow notification | Previous / pause / skip / stop work without opening the app |
 | T29 | Screen off during a flow | Flow advances, count and notification stay live |
 | T30 | Delete a recording used by a flow | Item disappears from the flow; active flow stops safely |
+| T31 | Scroll the flow editor after a drag attempt | Page still scrolls; a finished drag reorders and clears the drag state |
+| T32 | Open “Add a recording” with a long library | Picker list scrolls inside the sheet; Close stays reachable |
 
 Evidence: screenshots in `docs/evidence/`, logcat excerpts in `docs/evidence/`,
 and a short report appended to `docs/TASKS.md`.

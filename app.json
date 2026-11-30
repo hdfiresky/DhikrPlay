@@ -2,7 +2,7 @@
   "expo": {
     "name": "DhikrPlay",
     "slug": "dhikrplay",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "dhikrplay",
@@ -10,7 +10,7 @@
     "newArchEnabled": true,
     "android": {
       "package": "com.dhikrplay.app",
-      "versionCode": 2,
+      "versionCode": 3,
       "predictiveBackGestureEnabled": false,
       "adaptiveIcon": {
         "backgroundColor": "#F7F7F5",

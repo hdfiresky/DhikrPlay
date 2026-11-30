@@ -457,14 +457,25 @@ export default function FlowEditorScreen() {
       ? 'Add at least one recording to save this flow.'
       : 'Drag a recording by its handle to reorder.';
 
-  const renderCard = (item: FlowItem, position: number, realIndex: number, dragging: boolean) => {
+  const renderCard = (
+    item: FlowItem,
+    position: number,
+    realIndex: number,
+    state: 'normal' | 'source' | 'overlay',
+  ) => {
     const recording = recordingById.get(item.recordingId);
     return (
-      <View style={[styles.itemCard, dragging && styles.itemCardDragging]}>
+      <View
+        style={[
+          styles.itemCard,
+          state === 'source' && styles.itemCardSource,
+          state === 'overlay' && styles.itemCardDragging,
+        ]}
+      >
         <View style={styles.itemTop}>
           <View
             {...panHandlersFor(realIndex)}
-            accessible={!dragging}
+            accessible={state !== 'overlay'}
             accessibilityRole="button"
             accessibilityLabel={`Reorder ${recording?.name ?? 'recording'}`}
             accessibilityHint="Drag up or down, or swipe up or down to move"
@@ -553,7 +564,7 @@ export default function FlowEditorScreen() {
             },
           ]}
           keyboardShouldPersistTaps="handled"
-          scrollEnabled={dragFrom == null}
+          nestedScrollEnabled
           showsVerticalScrollIndicator
         >
           <ScreenHeader
@@ -617,14 +628,20 @@ export default function FlowEditorScreen() {
               }}
             >
               {preview.map((item, visualIndex) => {
-                if (draggedItem && item.id === draggedItem.id) return null;
                 const realIndex = items.findIndex((entry) => entry.id === item.id);
+                const isSource =
+                  draggedItem != null && item.id === draggedItem.id;
                 return (
                   <View
                     key={item.id}
                     style={[styles.absRow, { top: visualIndex * CARD_STEP }]}
                   >
-                    {renderCard(item, visualIndex, realIndex, false)}
+                    {renderCard(
+                      item,
+                      visualIndex,
+                      realIndex,
+                      isSource ? 'source' : 'normal',
+                    )}
                   </View>
                 );
               })}
@@ -640,7 +657,7 @@ export default function FlowEditorScreen() {
                     },
                   ]}
                 >
-                  {renderCard(draggedItem, draggedTarget, dragFrom ?? 0, true)}
+                  {renderCard(draggedItem, draggedTarget, dragFrom ?? 0, 'overlay')}
                 </Animated.View>
               ) : null}
             </View>
@@ -880,6 +897,9 @@ const styles = StyleSheet.create({
   itemCardDragging: {
     borderColor: colors.hairlineStrong,
   },
+  itemCardSource: {
+    opacity: 0.28,
+  },
   itemTop: {
     height: 56,
     flexDirection: 'row',
@@ -1072,10 +1092,12 @@ const styles = StyleSheet.create({
   },
   sheetList: {
     flexGrow: 0,
+    flexShrink: 1,
   },
   sheetListContent: {
     gap: spacing.xs,
     paddingVertical: spacing.xs,
+    paddingRight: 2,
   },
   sheetRow: {
     minHeight: 64,
