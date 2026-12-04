@@ -37,6 +37,7 @@ import {
   clampIntervalMs,
   formatDuration,
   formatGap,
+  formatSpeed,
 } from '../types/dhikr';
 import {
   FlowItem,
@@ -361,16 +362,35 @@ export default function FlowEditorScreen() {
     dragY.setValue(0);
   };
 
+  // The responder objects must stay identical for the whole gesture. Creating
+  // a new PanResponder on every render (as this screen used to) replaced the
+  // handler mid-drag, so `gesture.dy` never reached the overlay and the card
+  // simply refused to move.
+  const dragActions = useRef({ beginDrag, moveDrag, endDrag });
+  dragActions.current = { beginDrag, moveDrag, endDrag };
+
+  const dragPanResponders = useMemo(
+    () =>
+      Array.from({ length: items.length }, (_, index) =>
+        PanResponder.create({
+          onStartShouldSetPanResponder: () => true,
+          onStartShouldSetPanResponderCapture: () => true,
+          onMoveShouldSetPanResponder: () => true,
+          onMoveShouldSetPanResponderCapture: () => true,
+          onPanResponderGrant: () => dragActions.current.beginDrag(index),
+          onPanResponderMove: (_, gesture) =>
+            dragActions.current.moveDrag(index, gesture.dy),
+          onPanResponderRelease: () => dragActions.current.endDrag(),
+          onPanResponderTerminate: () => dragActions.current.endDrag(),
+          onPanResponderTerminationRequest: () => false,
+          onShouldBlockNativeResponder: () => true,
+        }),
+      ),
+    [items.length],
+  );
+
   const panHandlersFor = (index: number) =>
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => beginDrag(index),
-      onPanResponderMove: (_, gesture) => moveDrag(index, gesture.dy),
-      onPanResponderRelease: () => endDrag(),
-      onPanResponderTerminate: () => endDrag(),
-      onPanResponderTerminationRequest: () => false,
-    }).panHandlers;
+    dragPanResponders[index]?.panHandlers ?? {};
 
   const moveItem = (from: number, to: number) => {
     if (to < 0 || to >= items.length) return;
@@ -502,6 +522,7 @@ export default function FlowEditorScreen() {
           <View style={styles.itemTitleBlock}>
             <Text style={styles.itemKicker} allowFontScaling={false}>
               Recording {position + 1}
+              {recording ? ` · ${formatSpeed(recording.speed)}` : ''}
             </Text>
             <Text style={styles.itemName} numberOfLines={1}>
               {recording?.name ?? 'Missing recording'}
@@ -556,6 +577,7 @@ export default function FlowEditorScreen() {
       >
         <ScrollView
           style={styles.flex}
+          scrollEnabled={dragFrom == null}
           contentContainerStyle={[
             styles.scroll,
             {
@@ -751,7 +773,11 @@ export default function FlowEditorScreen() {
                       </Text>
                       <Text style={styles.sheetRowMeta} numberOfLines={1}>
                         {formatDuration(recording.durationMs)}
-                        {used > 0 ? ` · added ${used}×` : ''}
+                        {used === 1
+                          ? ' · already added'
+                          : used > 1
+                            ? ` · already added ${used} times`
+                            : ''}
                       </Text>
                     </View>
                     <Ionicons

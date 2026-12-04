@@ -4,6 +4,7 @@ import {
   AppSettings,
   DEFAULT_SETTINGS,
   DhikrRecording,
+  clampSpeed,
 } from '../types/dhikr';
 import { DhikrFlow, FlowItem } from '../types/flow';
 
@@ -19,7 +20,9 @@ export type PersistedAppState = {
   activeId: string | null;
 };
 
-function isRecording(value: unknown): value is DhikrRecording {
+function isRecording(
+  value: unknown,
+): value is Omit<DhikrRecording, 'speed'> & { speed?: number } {
   if (!value || typeof value !== 'object') return false;
   const item = value as Record<string, unknown>;
   return (
@@ -29,6 +32,7 @@ function isRecording(value: unknown): value is DhikrRecording {
     typeof item.durationMs === 'number' &&
     (typeof item.target === 'number' || item.target === null) &&
     typeof item.intervalMs === 'number' &&
+    (item.speed === undefined || typeof item.speed === 'number') &&
     typeof item.createdAt === 'number' &&
     typeof item.updatedAt === 'number'
   );
@@ -72,7 +76,12 @@ export async function loadAppState(): Promise<PersistedAppState> {
     try {
       const parsed = JSON.parse(rawRecordings);
       if (Array.isArray(parsed)) {
-        recordings = parsed.filter(isRecording);
+        recordings = parsed
+          .filter(isRecording)
+          .map((item) => ({
+            ...item,
+            speed: clampSpeed(item.speed ?? 1),
+          }));
       }
     } catch {
       recordings = [];

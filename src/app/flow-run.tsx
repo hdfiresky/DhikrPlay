@@ -247,9 +247,9 @@ export default function FlowPlayerScreen() {
               </Text>
               <Text style={styles.nowMeta}>
                 {running
-                  ? `${formatFlowRounds(flowDone)} done · ${formatFlowRounds(
-                      flowTotal ?? 0,
-                    )} planned`
+                  ? `Flow: ${flowDone} of ${flowTotal ?? 0} ${
+                      flowTotal === 1 ? 'round' : 'rounds'
+                    } done`
                   : `${itemCount} ${
                       itemCount === 1 ? 'recording' : 'recordings'
                     } · ${formatFlowRounds(plannedTotal)}`}

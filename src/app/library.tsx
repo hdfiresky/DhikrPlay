@@ -15,7 +15,7 @@ import {
   spacing,
   typeScale,
 } from '../theme/theme';
-import { DhikrRecording, formatGap } from '../types/dhikr';
+import { DhikrRecording, formatGap, formatSpeed } from '../types/dhikr';
 
 export default function LibraryScreen() {
   const router = useRouter();
@@ -113,7 +113,8 @@ export default function LibraryScreen() {
                     </View>
 
                     <Text style={styles.meta}>
-                      {limitLabel} · {formatGap(item.intervalMs)} pause
+                      {limitLabel} · {formatSpeed(item.speed)} ·{' '}
+                      {formatGap(item.intervalMs)} pause
                     </Text>
 
                     {inUse ? null : (
@@ -130,9 +131,9 @@ export default function LibraryScreen() {
                       style={[styles.actions, inUse && styles.actionsInUse]}
                     >
                       <PrimaryButton
-                        label="Change"
+                        label="Edit"
                         variant="tonal"
-                        accessibilityLabel={`Change ${item.name}`}
+                        accessibilityLabel={`Edit ${item.name}`}
                         onPress={() => router.push(`/record?id=${item.id}`)}
                         style={styles.action}
                       />

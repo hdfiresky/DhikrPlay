@@ -40,6 +40,7 @@ export type StartSessionConfig = {
   filePath: string;
   target: number | null;
   intervalMs: number;
+  speed: number;
   vibrate: boolean;
 };
 
@@ -49,6 +50,7 @@ export type FlowItemConfig = {
   filePath: string;
   repetitions: number;
   intervalMs: number;
+  speed: number;
 };
 
 export type StartFlowConfig = {

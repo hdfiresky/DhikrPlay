@@ -4,6 +4,9 @@ import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
+  useAudioPlayer,
+  type AudioPlayer,
+  useAudioPlayerStatus,
   useAudioRecorder,
   useAudioRecorderState,
 } from 'expo-audio';
@@ -25,6 +28,7 @@ import { PrimaryButton } from '../components/PrimaryButton';
 import { ScreenBackground } from '../components/ScreenBackground';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { useDhikrStore } from '../store/useDhikrStore';
+import { persistRecordingFile, toFileUri } from '../lib/files';
 import {
   colors,
   elevation,
@@ -36,12 +40,18 @@ import {
 } from '../theme/theme';
 import {
   clampIntervalMs,
+  clampSpeed,
   DEFAULT_INTERVAL_MS,
   INTERVAL_STEP_MS,
   MAX_INTERVAL_MS,
+  MAX_SPEED,
   MAX_TARGET,
   MIN_INTERVAL_MS,
+  MIN_SPEED,
+  SPEED_STEP,
+  formatDuration,
   formatGap,
+  formatSpeed,
 } from '../types/dhikr';
 
 type Stage = 'idle' | 'recording' | 'recorded';
@@ -68,6 +78,16 @@ function formatClock(ms: number): string {
   const minutes = Math.floor(total / 60);
   const seconds = total % 60;
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+}
+
+/**
+ * The player is a native handle, so the preview rate is applied by mutating it
+ * rather than through React state. Kept outside the component to stay clear of
+ * the compiler lint that forbids mutating hook values during render cycles.
+ */
+function previewAtSpeed(player: AudioPlayer, speed: number): void {
+  player.shouldCorrectPitch = true;
+  player.setPlaybackRate(speed);
 }
 
 export default function RecordScreen() {
@@ -102,12 +122,22 @@ export default function RecordScreen() {
   const [pauseMs, setPauseMs] = useState(() =>
     clampIntervalMs(editing?.intervalMs ?? DEFAULT_INTERVAL_MS),
   );
+  const [speed, setSpeed] = useState(() =>
+    clampSpeed(editing?.speed ?? MIN_SPEED),
+  );
   const [recordedUri, setRecordedUri] = useState<string | null>(null);
   const [recordedMs, setRecordedMs] = useState(0);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const hydrated = useRef(false);
+
+  const previewUri = recordedUri ?? (editing ? toFileUri(editing.filePath) : null);
+  const previewDurationMs = recordedUri
+    ? recordedMs
+    : editing?.durationMs ?? 0;
+  const player = useAudioPlayer(previewUri);
+  const preview = useAudioPlayerStatus(player);
 
   const suggestedName = useMemo(
     () => nextDefaultName(recordings.map((item) => item.name)),
@@ -128,7 +158,16 @@ export default function RecordScreen() {
     setLimitText(editing.target != null ? String(editing.target) : '');
     setNoLimit(editing.target == null);
     setPauseMs(clampIntervalMs(editing.intervalMs));
+    setSpeed(clampSpeed(editing.speed));
   }, [editing]);
+
+  useEffect(() => {
+    try {
+      previewAtSpeed(player, speed);
+    } catch {
+      // Preview rate is cosmetic; saving must still work if a device rejects it.
+    }
+  }, [player, speed]);
 
   useEffect(() => {
     return () => {
@@ -144,10 +183,32 @@ export default function RecordScreen() {
     }
   };
 
+  const togglePreview = async () => {
+    if (!previewUri) return;
+    try {
+      if (preview.playing) {
+        player.pause();
+        return;
+      }
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      });
+      if (preview.didJustFinish) {
+        await player.seekTo(0);
+      }
+      previewAtSpeed(player, speed);
+      player.play();
+    } catch {
+      Alert.alert('Could not play', 'Please try again.');
+    }
+  };
+
   const startRecording = async () => {
     if (busy) return;
     setBusy(true);
     try {
+      player.pause();
       const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted) {
         Alert.alert(
@@ -198,7 +259,8 @@ export default function RecordScreen() {
   const parsedLimit = Number.parseInt(limitText, 10);
   const limitValid =
     noLimit || (Number.isFinite(parsedLimit) && parsedLimit >= 1);
-  const canSave = limitValid && Boolean(editing ?? recordedUri);
+  const canSave =
+    limitValid && stage !== 'recording' && Boolean(editing ?? recordedUri);
 
   const save = async () => {
     if (!canSave || saving) return;
@@ -207,12 +269,19 @@ export default function RecordScreen() {
       : Math.min(MAX_TARGET, Math.max(1, parsedLimit));
     setSaving(true);
     try {
+      player.pause();
       if (editing) {
-        await updateRecording(editing.id, {
+        const patch: Parameters<typeof updateRecording>[1] = {
           name: finalName,
           target,
           intervalMs: pauseMs,
-        });
+          speed,
+        };
+        if (recordedUri) {
+          patch.filePath = persistRecordingFile(recordedUri, editing.id);
+          patch.durationMs = recordedMs;
+        }
+        await updateRecording(editing.id, patch);
       } else if (recordedUri) {
         await addRecording({
           name: finalName,
@@ -220,6 +289,7 @@ export default function RecordScreen() {
           durationMs: recordedMs,
           target,
           intervalMs: pauseMs,
+          speed,
         });
       }
       goBack();
@@ -262,15 +332,18 @@ export default function RecordScreen() {
     );
   }
 
-  const helper = editing
-    ? 'Tap Save to keep your changes.'
-    : stage === 'recording'
+  const helper =
+    stage === 'recording'
       ? 'Tap the circle to stop.'
-      : !recordedUri
-        ? 'Record a clip first.'
-        : !limitValid
-          ? 'Enter rounds, or choose No limit.'
-          : 'Ready to save.';
+      : editing
+        ? stage === 'recorded'
+          ? 'New take ready. Save replaces the old audio.'
+          : 'Record again, change the speed, then Save.'
+        : !recordedUri
+          ? 'Record a clip first.'
+          : !limitValid
+            ? 'Enter rounds, or choose No limit.'
+            : 'Ready to save.';
 
   return (
     <ScreenBackground>
@@ -290,7 +363,7 @@ export default function RecordScreen() {
           keyboardShouldPersistTaps="handled"
         >
           <ScreenHeader
-            title={editing ? 'Change dhikr' : 'Record dhikr'}
+            title={editing ? 'Edit dhikr' : 'Record dhikr'}
             action={
               <PrimaryButton
                 label="Close"
@@ -327,61 +400,110 @@ export default function RecordScreen() {
             />
           </View>
 
-          {editing ? null : (
-            <View style={styles.recorderBlock}>
-              <View style={styles.recorderWrap}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    stage === 'recording'
-                      ? 'Stop recording'
-                      : stage === 'recorded'
-                        ? 'Recorded'
-                        : 'Start recording'
-                  }
-                  accessibilityState={{
-                    disabled: stage === 'recorded' || busy,
-                  }}
-                  onPress={
-                    stage === 'recording' ? stopRecording : startRecording
-                  }
-                  disabled={stage === 'recorded' || busy}
-                  style={({ pressed }) => [
-                    styles.recordButton,
-                    stage === 'recorded' && styles.recordButtonDone,
-                    pressed && stage !== 'recorded' && styles.pressed,
-                  ]}
-                >
-                  {stage === 'recording' ? (
-                    <View style={styles.stopGlyph} />
-                  ) : stage === 'recorded' ? (
-                    <Ionicons name="checkmark" size={32} color={colors.ink} />
-                  ) : (
-                    <Ionicons name="mic" size={32} color={colors.onInk} />
-                  )}
-                  <Text
-                    style={[
-                      styles.recordButtonText,
-                      stage === 'recorded' && styles.recordButtonTextDone,
-                    ]}
-                  >
-                    {stage === 'recording'
-                      ? 'Recording'
-                      : stage === 'recorded'
-                        ? 'Recorded'
-                        : 'Record'}
-                  </Text>
-                </Pressable>
-              </View>
+          <View style={styles.recorderBlock}>
+            <View style={styles.recorderHead}>
+              <Text style={styles.fieldLabel}>
+                {editing ? 'Your recording' : 'Recording'}
+              </Text>
               <Text style={styles.timer}>
                 {stage === 'recording'
                   ? formatClock(recorderState.durationMillis)
                   : stage === 'recorded'
                     ? formatClock(recordedMs)
-                    : '0:00'}
+                    : editing
+                      ? formatClock(editing.durationMs)
+                      : '0:00'}
               </Text>
             </View>
-          )}
+
+            <View style={styles.recorderWrap}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  stage === 'recording'
+                    ? 'Stop recording'
+                    : stage === 'recorded'
+                      ? 'New take recorded'
+                      : editing
+                        ? 'Record a new take'
+                        : 'Start recording'
+                }
+                accessibilityState={{
+                  disabled: stage === 'recorded' || busy,
+                }}
+                onPress={
+                  stage === 'recording' ? stopRecording : startRecording
+                }
+                disabled={stage === 'recorded' || busy}
+                style={({ pressed }) => [
+                  styles.recordButton,
+                  stage === 'recorded' && styles.recordButtonDone,
+                  pressed && stage !== 'recorded' && styles.pressed,
+                ]}
+              >
+                {stage === 'recording' ? (
+                  <View style={styles.stopGlyph} />
+                ) : stage === 'recorded' ? (
+                  <Ionicons name="checkmark" size={32} color={colors.ink} />
+                ) : (
+                  <Ionicons name="mic" size={32} color={colors.onInk} />
+                )}
+                <Text
+                  style={[
+                    styles.recordButtonText,
+                    stage === 'recorded' && styles.recordButtonTextDone,
+                  ]}
+                >
+                  {stage === 'recording'
+                    ? 'Recording'
+                    : stage === 'recorded'
+                      ? editing
+                        ? 'New take'
+                        : 'Recorded'
+                      : editing
+                        ? 'Record again'
+                        : 'Record'}
+                </Text>
+              </Pressable>
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                preview.playing
+                  ? 'Stop preview'
+                  : `Hear the recording at ${formatSpeed(speed)}`
+              }
+              accessibilityState={{
+                disabled: !previewUri || stage === 'recording',
+              }}
+              disabled={!previewUri || stage === 'recording'}
+              onPress={togglePreview}
+              style={({ pressed }) => [
+                styles.previewButton,
+                (!previewUri || stage === 'recording') &&
+                  styles.previewButtonOff,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons
+                name={preview.playing ? 'pause' : 'play'}
+                size={22}
+                color={colors.ink}
+              />
+              <Text style={styles.previewButtonText}>
+                {preview.playing
+                  ? 'Playing — tap to pause'
+                  : `Hear it at ${formatSpeed(speed)}`}
+              </Text>
+            </Pressable>
+
+            {editing && stage === 'recorded' ? (
+              <Text style={styles.takeNote}>
+                Save to replace the old recording, or keep the old one.
+              </Text>
+            ) : null}
+          </View>
 
           <View style={styles.field}>
             <Text style={styles.fieldLabel}>How many rounds?</Text>
@@ -489,6 +611,81 @@ export default function RecordScreen() {
               </Pressable>
             </View>
           </View>
+
+          <View style={styles.field}>
+            <View style={styles.labelRow}>
+              <Text style={styles.fieldLabel}>Playback speed</Text>
+              <Text style={styles.fieldHint}>
+                Keeps the same voice
+              </Text>
+            </View>
+            <View style={styles.speedRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Slower playback"
+                accessibilityState={{ disabled: speed <= MIN_SPEED }}
+                disabled={speed <= MIN_SPEED}
+                onPress={() =>
+                  setSpeed((value) => clampSpeed(value - SPEED_STEP))
+                }
+                style={({ pressed }) => [
+                  styles.stepButton,
+                  speed <= MIN_SPEED && styles.stepButtonOff,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.stepSymbol,
+                    speed <= MIN_SPEED && styles.stepSymbolOff,
+                  ]}
+                >
+                  −
+                </Text>
+              </Pressable>
+              <View style={styles.speedValueBlock}>
+                <Text style={styles.speedValue}>{formatSpeed(speed)}</Text>
+                <Text style={styles.speedHint}>
+                  {previewDurationMs > 0
+                    ? `${formatDuration(previewDurationMs / speed)} long`
+                    : 'Normal speed'}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Faster playback"
+                accessibilityState={{ disabled: speed >= MAX_SPEED }}
+                disabled={speed >= MAX_SPEED}
+                onPress={() =>
+                  setSpeed((value) => clampSpeed(value + SPEED_STEP))
+                }
+                style={({ pressed }) => [
+                  styles.stepButton,
+                  speed >= MAX_SPEED && styles.stepButtonOff,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.stepSymbol,
+                    speed >= MAX_SPEED && styles.stepSymbolOff,
+                  ]}
+                >
+                  +
+                </Text>
+              </Pressable>
+            </View>
+            {speed !== MIN_SPEED ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Reset speed to normal"
+                onPress={() => setSpeed(MIN_SPEED)}
+                style={styles.resetSpeed}
+              >
+                <Text style={styles.resetSpeedText}>Reset to normal</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </ScrollView>
 
         <View
@@ -505,14 +702,14 @@ export default function RecordScreen() {
               disabled={!canSave}
               style={styles.save}
             />
-            {editing || !recordedUri ? null : (
+            {recordedUri ? (
               <PrimaryButton
-                label="Discard"
+                label={editing ? 'Keep old' : 'Discard'}
                 variant="quiet"
                 onPress={discard}
                 style={styles.discard}
               />
-            )}
+            ) : null}
           </View>
           <Text style={styles.helper}>{helper}</Text>
         </View>
@@ -564,6 +761,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   fieldLabel: {
@@ -634,14 +832,52 @@ const styles = StyleSheet.create({
     color: colors.onInk,
   },
   recorderBlock: {
-    alignItems: 'center',
     gap: spacing.xs,
+  },
+  recorderHead: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   recorderWrap: {
     width: 144,
     height: 144,
+    alignSelf: 'center',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  previewButton: {
+    minHeight: layout.controlHeightCompact,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    backgroundColor: colors.surfaceAlt,
+    paddingHorizontal: spacing.md,
+  },
+  previewButtonOff: {
+    backgroundColor: colors.surfaceSunken,
+    borderColor: colors.hairline,
+    opacity: 0.45,
+  },
+  previewButtonText: {
+    fontSize: typeScale.label,
+    lineHeight: leading.label,
+    fontWeight: '700',
+    letterSpacing: -0.1,
+    color: colors.ink,
+    includeFontPadding: false,
+  },
+  takeNote: {
+    fontSize: typeScale.caption,
+    lineHeight: leading.caption,
+    fontWeight: '600',
+    color: colors.inkMuted,
+    includeFontPadding: false,
   },
   recordButton: {
     width: 120,
@@ -717,6 +953,52 @@ const styles = StyleSheet.create({
   },
   stepSymbolOff: {
     color: colors.inkSubtle,
+  },
+  speedRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: spacing.xs,
+  },
+  speedValueBlock: {
+    flex: 1,
+    minHeight: layout.minTouch,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    backgroundColor: colors.surface,
+    paddingVertical: spacing.xxs,
+  },
+  speedValue: {
+    fontSize: typeScale.title,
+    lineHeight: leading.title,
+    fontWeight: '700',
+    letterSpacing: -0.8,
+    color: colors.ink,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  speedHint: {
+    fontSize: typeScale.caption,
+    lineHeight: leading.caption,
+    fontWeight: '600',
+    color: colors.inkMuted,
+    includeFontPadding: false,
+  },
+  resetSpeed: {
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xxs,
+  },
+  resetSpeedText: {
+    fontSize: typeScale.label,
+    lineHeight: leading.label,
+    fontWeight: '700',
+    color: colors.inkMuted,
+    textDecorationLine: 'underline',
+    includeFontPadding: false,
   },
   stepValue: {
     flex: 1,

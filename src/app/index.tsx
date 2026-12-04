@@ -26,7 +26,7 @@ import {
   spacing,
   typeScale,
 } from '../theme/theme';
-import { formatGap } from '../types/dhikr';
+import { formatGap, formatSpeed } from '../types/dhikr';
 
 export default function DhikrScreen() {
   const router = useRouter();
@@ -221,6 +221,7 @@ export default function DhikrScreen() {
                   />
                 </Pressable>
                 <Text style={styles.pauseNote}>
+                  {formatSpeed(active.speed)} ·{' '}
                   {formatGap(active.intervalMs)} pause between rounds
                 </Text>
               </View>

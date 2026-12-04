@@ -11,6 +11,7 @@ data class SessionConfig(
   val filePath: String,
   val target: Int?,
   val intervalMs: Long,
+  val speed: Float,
   val vibrate: Boolean,
 ) {
   fun toJson(): String = JSONObject().apply {
@@ -19,6 +20,7 @@ data class SessionConfig(
     put("filePath", filePath)
     if (target == null) put("target", JSONObject.NULL) else put("target", target)
     put("intervalMs", intervalMs)
+    put("speed", speed)
     put("vibrate", vibrate)
   }.toString()
 
@@ -28,6 +30,7 @@ data class SessionConfig(
     intent.putExtra("filePath", filePath)
     intent.putExtra("target", target ?: -1)
     intent.putExtra("intervalMs", intervalMs)
+    intent.putExtra("speed", speed)
     intent.putExtra("vibrate", vibrate)
   }
 
@@ -45,6 +48,7 @@ data class SessionConfig(
         filePath = path,
         target = target,
         intervalMs = interval.coerceIn(0L, 3000L),
+        speed = ((map["speed"] as? Number)?.toFloat() ?: 1f).coerceIn(1f, 2f),
         vibrate = map["vibrate"] as? Boolean ?: true,
       )
     }
@@ -59,6 +63,7 @@ data class SessionConfig(
         filePath = path,
         target = rawTarget.takeIf { it > 0 },
         intervalMs = intent.getLongExtra("intervalMs", 200L).coerceIn(0L, 3000L),
+        speed = intent.getFloatExtra("speed", 1f).coerceIn(1f, 2f),
         vibrate = intent.getBooleanExtra("vibrate", true),
       )
     }
@@ -76,6 +81,7 @@ data class SessionConfig(
           filePath = path,
           target = target,
           intervalMs = json.optLong("intervalMs", 200L).coerceIn(0L, 3000L),
+          speed = json.optDouble("speed", 1.0).toFloat().coerceIn(1f, 2f),
           vibrate = json.optBoolean("vibrate", true),
         )
       } catch (_: Exception) {
@@ -92,6 +98,7 @@ data class FlowStep(
   val filePath: String,
   val repetitions: Int?,
   val intervalMs: Long,
+  val speed: Float,
 ) {
   fun toJsonObject(): JSONObject = JSONObject().apply {
     put("recordingId", recordingId)
@@ -99,6 +106,7 @@ data class FlowStep(
     put("filePath", filePath)
     if (repetitions == null) put("repetitions", JSONObject.NULL) else put("repetitions", repetitions)
     put("intervalMs", intervalMs)
+    put("speed", speed)
   }
 
   companion object {
@@ -117,6 +125,7 @@ data class FlowStep(
         filePath = path,
         repetitions = repetitions,
         intervalMs = json.optLong("intervalMs", 200L).coerceIn(0L, 3000L),
+        speed = json.optDouble("speed", 1.0).toFloat().coerceIn(1f, 2f),
       )
     }
 
@@ -134,6 +143,7 @@ data class FlowStep(
         filePath = path,
         repetitions = repetitions,
         intervalMs = interval.coerceIn(0L, 3000L),
+        speed = ((value("speed") as? Number)?.toFloat() ?: 1f).coerceIn(1f, 2f),
       )
     }
   }

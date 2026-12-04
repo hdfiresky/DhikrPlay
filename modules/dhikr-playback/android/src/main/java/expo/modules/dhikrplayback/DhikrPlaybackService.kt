@@ -219,6 +219,7 @@ class DhikrPlaybackService : Service() {
           filePath = cfg.filePath,
           repetitions = cfg.target,
           intervalMs = cfg.intervalMs,
+          speed = cfg.speed,
         ),
       ),
       vibrate = cfg.vibrate,
@@ -259,7 +260,7 @@ class DhikrPlaybackService : Service() {
     val first = currentStep()
     android.util.Log.d(
       "DhikrPlayback",
-      "mode=$mode items=${steps.size} first=${first?.title} bytes=${first?.filePath?.let { File(it).length() }} intervalMs=${first?.intervalMs} reps=${first?.repetitions}",
+      "mode=$mode items=${steps.size} first=${first?.title} bytes=${first?.filePath?.let { File(it).length() }} intervalMs=${first?.intervalMs} reps=${first?.repetitions} speed=${first?.speed}",
     )
     handler.postDelayed({ playClip() }, 250)
   }
@@ -286,6 +287,13 @@ class DhikrPlaybackService : Service() {
       mp.setDataSource(step.filePath)
       mp.setOnPreparedListener { prepared ->
         if (token == cycleToken && status == Status.PLAYING && phase == Phase.CLIP) {
+          try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+              prepared.playbackParams = prepared.playbackParams.setSpeed(step.speed)
+            }
+          } catch (_: Exception) {
+            // If a device rejects the rate, play at normal speed rather than fail.
+          }
           prepared.start()
         }
       }
@@ -669,24 +677,34 @@ class DhikrPlaybackService : Service() {
     }
   }
 
-  private fun updateMediaSession(state: Int) {
+  /**
+   * The media card renders the session metadata, not the notification text, so
+   * the count/state line has to live in METADATA_KEY_ARTIST as well.
+   */
+  private fun updateMediaMetadata() {
     val session = mediaSession ?: return
-    val step = currentStep()
     session.setMetadata(
       MediaMetadata.Builder()
-        .putString(MediaMetadata.METADATA_KEY_TITLE, step?.title ?: "Dhikr")
-        .putString(
-          MediaMetadata.METADATA_KEY_ARTIST,
-          if (isFlow()) flowConfig?.title?.takeIf { it.isNotBlank() } ?: "Flow" else "DhikrPlay",
-        )
+        .putString(MediaMetadata.METADATA_KEY_TITLE, currentStep()?.title ?: "Dhikr")
+        .putString(MediaMetadata.METADATA_KEY_ARTIST, detailText())
         .build()
     )
-    val actions = PlaybackState.ACTION_PLAY or
+  }
+
+  private fun updateMediaSession(state: Int) {
+    val session = mediaSession ?: return
+    updateMediaMetadata()
+    var actions = PlaybackState.ACTION_PLAY or
       PlaybackState.ACTION_PAUSE or
       PlaybackState.ACTION_PLAY_PAUSE or
-      PlaybackState.ACTION_STOP or
-      PlaybackState.ACTION_SKIP_TO_NEXT or
-      PlaybackState.ACTION_SKIP_TO_PREVIOUS
+      PlaybackState.ACTION_STOP
+    // Only a flow has anything to skip to; a single dhikr would otherwise
+    // show previous/next buttons in the media card that do nothing.
+    if (isFlow()) {
+      actions = actions or
+        PlaybackState.ACTION_SKIP_TO_NEXT or
+        PlaybackState.ACTION_SKIP_TO_PREVIOUS
+    }
     session.setPlaybackState(
       PlaybackState.Builder()
         .setActions(actions)
@@ -798,9 +816,9 @@ class DhikrPlaybackService : Service() {
     manager.createNotificationChannel(channel)
   }
 
-  private fun buildNotification(): Notification {
+  /** Count and state line shared by the notification body and media card. */
+  private fun detailText(): String {
     val step = currentStep()
-    val title = step?.title?.takeIf { it.isNotBlank() } ?: "Dhikr"
     val planned = step?.repetitions
     val counter = if (planned != null) "$repInStep / $planned" else "$repInStep · no limit"
     val subtitle = when (status) {
@@ -810,7 +828,7 @@ class DhikrPlaybackService : Service() {
       Status.ERROR -> errorMessage ?: "Error"
       Status.IDLE -> "Ready"
     }
-    val detail = buildString {
+    return buildString {
       if (isFlow()) {
         append(flowConfig?.title?.takeIf { it.isNotBlank() } ?: "Flow")
         append(" · ")
@@ -825,6 +843,12 @@ class DhikrPlaybackService : Service() {
       append(" · ")
       append(subtitle)
     }
+  }
+
+  private fun buildNotification(): Notification {
+    val step = currentStep()
+    val title = step?.title?.takeIf { it.isNotBlank() } ?: "Dhikr"
+    val detail = detailText()
 
     val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       Notification.Builder(this, CHANNEL_ID)
@@ -876,14 +900,18 @@ class DhikrPlaybackService : Service() {
     )
     actionCount.add(actionCount.size)
 
-    mediaSession?.let { session ->
-      val compact = actionCount.take(3).toIntArray()
-      if (compact.isNotEmpty()) {
-        builder.setStyle(
-          Notification.MediaStyle()
-            .setMediaSession(session.sessionToken)
-            .setShowActionsInCompactView(*compact)
-        )
+    // Only style as a media card while a session is live. A completed or
+    // stopped session would otherwise render an empty media card with no text.
+    if (showControls) {
+      mediaSession?.let { session ->
+        val compact = actionCount.take(3).toIntArray()
+        if (compact.isNotEmpty()) {
+          builder.setStyle(
+            Notification.MediaStyle()
+              .setMediaSession(session.sessionToken)
+              .setShowActionsInCompactView(*compact)
+          )
+        }
       }
     }
 
@@ -891,6 +919,7 @@ class DhikrPlaybackService : Service() {
   }
 
   private fun updateNotification() {
+    updateMediaMetadata()
     val manager = getSystemService(NotificationManager::class.java) ?: return
     manager.notify(NOTIFICATION_ID, buildNotification())
   }

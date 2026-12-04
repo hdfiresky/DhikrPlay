@@ -22,6 +22,7 @@ import {
   DEFAULT_SETTINGS,
   DhikrRecording,
   clampIntervalMs,
+  clampSpeed,
   clampTarget,
   newRecordingId,
 } from '../types/dhikr';
@@ -59,6 +60,7 @@ export type NewRecordingInput = {
   durationMs: number;
   target: number | null;
   intervalMs: number;
+  speed: number;
 };
 
 export type NewFlowInput = {
@@ -78,7 +80,12 @@ type DhikrState = {
   addRecording: (input: NewRecordingInput) => Promise<DhikrRecording>;
   updateRecording: (
     id: string,
-    patch: Partial<Pick<DhikrRecording, 'name' | 'target' | 'intervalMs'>>,
+    patch: Partial<
+      Pick<
+        DhikrRecording,
+        'name' | 'target' | 'intervalMs' | 'speed' | 'filePath' | 'durationMs'
+      >
+    >,
   ) => Promise<void>;
   removeRecording: (id: string) => Promise<void>;
   addFlow: (input: NewFlowInput) => Promise<DhikrFlow>;
@@ -166,6 +173,7 @@ export const useDhikrStore = create<DhikrState>((set, get) => ({
       durationMs: Math.max(0, Math.round(input.durationMs)),
       target: input.target,
       intervalMs: clampIntervalMs(input.intervalMs),
+      speed: clampSpeed(input.speed),
       createdAt: now,
       updatedAt: now,
     };
@@ -189,10 +197,35 @@ export const useDhikrStore = create<DhikrState>((set, get) => ({
     if (patch.target !== undefined) {
       next.target = patch.target === null ? null : clampTarget(patch.target);
     }
+    if (patch.speed != null) {
+      next.speed = clampSpeed(patch.speed);
+    }
+    if (patch.durationMs != null) {
+      next.durationMs = Math.max(0, Math.round(patch.durationMs));
+    }
+    if (patch.filePath) {
+      next.filePath = patch.filePath;
+    }
 
     const recordings = get().recordings.map((item) =>
       item.id === id ? { ...item, ...next } : item,
     );
+    const session = get().session;
+    const sessionUsesRecording =
+      (session.mode === 'single' && session.recordingId === id) ||
+      (session.mode === 'flow' &&
+        get().flows.some(
+          (flow) =>
+            flow.id === session.flowId &&
+            flow.items.some((item) => item.recordingId === id),
+        ));
+    if (sessionUsesRecording && session.status !== 'idle') {
+      // Editing audio, speed or timing while it is playing would leave the
+      // live service on the old config. Stop it and let the user start fresh.
+      await native.reset().catch(() => undefined);
+      set({ session: { ...IDLE_SESSION } });
+    }
+
     await persistRecordings(recordings);
     set({ recordings });
   },
@@ -306,6 +339,7 @@ export const useDhikrStore = create<DhikrState>((set, get) => ({
       filePath: recording.filePath,
       target: recording.target,
       intervalMs: recording.intervalMs,
+      speed: clampSpeed(recording.speed),
       vibrate: settings.hapticsEnabled,
     });
 
@@ -355,6 +389,7 @@ export const useDhikrStore = create<DhikrState>((set, get) => ({
         filePath: recording.filePath,
         repetitions: clampRepetitions(item.repetitions),
         intervalMs: clampIntervalMs(item.pauseMs),
+        speed: clampSpeed(recording.speed),
       };
     });
 

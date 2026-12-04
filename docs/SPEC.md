@@ -91,7 +91,7 @@ Design consequences:
 | FR-13 | Ongoing notification | Shows dhikr name, count/target, pause/resume and stop actions; opens app |
 | FR-14 | Fully offline | No network calls; works in airplane mode |
 | FR-15 | Delete a recording | Removes metadata and audio file after confirmation; removes its items from flows |
-| FR-16 | Edit a recording | Rename, change target/pause from the Library card |
+| FR-16 | Edit a recording | Rename, re-record the audio, and change target/pause/speed from the Library card; the editor previews the new speed in place |
 | FR-17 | Create / rename / delete a flow | Named flow saved locally; delete asks first and never deletes the recordings |
 | FR-18 | Add existing recordings to a flow | Any library recording, including long Surah/Dua clips; duplicates allowed |
 | FR-19 | Reorder flow items | Drag by the handle; TalkBack move up/down actions work too |
@@ -99,6 +99,7 @@ Design consequences:
 | FR-21 | Automatic flow progression | Item plays its rounds, pauses, advances to the next item, completes after the last |
 | FR-22 | Flow controls and progress | Current recording, its repetition count, item position, overall rounds/progress; pause, resume, skip, previous, stop |
 | FR-23 | Flow notification | Previous, pause/resume, skip and stop actions; current recording and flow progress shown |
+| FR-24 | Per-recording playback speed | 1.00× to 2.00× in 0.05 steps, set at record time and editable later; the native player keeps pitch; the editor previews it immediately |
 
 ### 3.1 Definitions
 
@@ -108,6 +109,9 @@ Design consequences:
   clip starts. Range 0–3000 ms, stored in 100 ms steps. 0 means back-to-back.
   Effective cycle = clip length + pause.
 - **Target:** `null` = unlimited; otherwise a positive integer typed by the user.
+- **Playback speed:** per-recording rate from 1.00× to 2.00× in 0.05 steps.
+  Applied by the native `MediaPlayer` to every playback of that recording,
+  including flow items; pitch is preserved.
 - **Completion:** when count reaches target; the service vibrates a completion
   pattern, updates the notification, then stops the foreground service.
 - **Flow:** an ordered list of saved recordings. Each entry is a **flow item**
@@ -254,6 +258,9 @@ PLAYING/GAP ──last item finished──▶ COMPLETED ──start──▶ IDL
   after the last round of an item before the next recording starts.
 - The pause is silent and starts the moment the clip ends; there is no speech
   step between rounds.
+- Speed is a property of the recording, applied to the player after prepare and
+  before start. Counting still follows `OnCompletion`, so a 2× clip counts
+  exactly once even though it finishes sooner.
 - Vibration tick (40 ms) on every count and a distinct double pulse at
   completion. Vibration is native, so it works backgrounded.
 
@@ -317,6 +324,7 @@ type DhikrRecording = {
   durationMs: number;     // measured at save time
   target: number | null;  // null = unlimited
   intervalMs: number;     // pause after the clip, 0..3000, 100 ms steps
+  speed: number;          // 1.00..2.00, 0.05 steps; default 1.00
   createdAt: number;
   updatedAt: number;
 };
@@ -358,6 +366,9 @@ type PersistedState = {
   `flowDone`, `status`.
 - Flow items referencing a recording that no longer exists are dropped when the
   app loads, so a flow can never point at a missing file after a restart.
+- Older recordings saved before v1.2 have no `speed` field; the loader accepts
+  them and defaults `speed` to 1.00. Flows likewise restore missing speeds as
+  1.00.
 
 ---
 
@@ -568,25 +579,30 @@ The release APK embeds the JS bundle, so no Metro is needed on the emulator.
 
 ---
 
-## 12. Acceptance criteria (v1.1)
+## 12. Acceptance criteria (v1.2)
 
 - [ ] First run → recorded dhikr playing in under 90 s.
-- [ ] 20 repetitions: count exactly 20, one increment per completed clip.
+- [x] 20 repetitions: count exactly 20, one increment per completed clip.
 - [ ] Target 3 completes at 3; unlimited passes 10 without stopping.
 - [ ] Screen off 10 min: count advances and notification stays live.
 - [ ] Pause 60 s: count/audio frozen; resume continues correctly.
-- [ ] Reset returns to 0 and stops audio/notification.
-- [ ] Two recordings selectable, each with its own rounds/pause.
-- [ ] Rounds are typed by the user; no preset is required.
+- [x] Reset returns to 0 and stops audio/notification.
+- [x] Two recordings selectable, each with its own rounds/pause/speed.
+- [x] Rounds are typed by the user; no preset is required.
 - [ ] Pause accepts 0.0 s and 0.1 s steps up to 3.0 s.
-- [ ] Notification and lock-screen controls work.
-- [ ] Airplane mode: full session works.
-- [ ] 1.3× font scale: nothing clipped.
+- [x] Speed accepts 1.00×–2.00× in 0.05 steps, persists, and is previewable in
+      the editor at the selected rate.
+- [x] Editing a recording can replace its audio with a new take and keep its id,
+      so flows keep working.
+- [x] Notification controls work (pause/resume verified from the media card;
+      the emulator has no keyguard, so the lock-screen copy was not testable).
+- [x] Airplane mode: full session works.
+- [x] 1.3× font scale: nothing clipped.
 - [ ] Delete removes the audio file.
-- [ ] Create/edit/delete a flow; items keep their own rounds and pause.
-- [ ] Drag-and-drop reorder (and TalkBack move actions) persist.
-- [ ] A flow advances automatically through its recordings and completes.
-- [ ] Skip, previous, pause and resume work in the app and notification.
-- [ ] Overall flow progress is accurate and never exceeds the total.
-- [ ] Flow playback survives screen-off and backgrounding.
-- [ ] `npx tsc --noEmit` clean; Kotlin release build successful.
+- [x] Create/edit/delete a flow; items keep their own rounds and pause.
+- [x] Drag-and-drop reorder (and TalkBack move actions) persist.
+- [x] A flow advances automatically through its recordings and completes.
+- [x] Skip, previous, pause and resume work in the app and notification.
+- [x] Overall flow progress is accurate and never exceeds the total.
+- [x] Flow playback survives screen-off and backgrounding.
+- [x] `npx tsc --noEmit` clean; Kotlin release build successful.

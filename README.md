@@ -15,6 +15,10 @@ account, no network, no settings screen to get lost in.
 - Record any dhikr once and reuse it from a small library.
 - Type the number of rounds yourself (1–9999) or choose **No limit**.
 - Pause between rounds from **0.0 s to 3.0 s** in 0.1 s steps, default 0.2 s.
+- Play each recording at **1.00×–2.00×** in 0.05 steps. Set it while recording
+  or later; pitch is preserved, and the editor previews the exact saved speed.
+- Edit a recording in place: rename, change rounds/pause/speed, or record a new
+  take without breaking the flows that use it.
 - Count each completed round. The count is shown, not spoken.
 - Pause, resume, reset, and a completion state with haptics.
 - **Flows:** create, rename, edit and delete playlists of recordings.

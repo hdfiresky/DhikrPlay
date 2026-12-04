@@ -200,14 +200,58 @@ Directory: `modules/dhikr-playback/`.
       fixed build is still pending (emulator could not stay up under the build
       memory budget).
 
+## P9 — Edit & speed (v1.2)
+
+- [x] **P9.1** Flow drag: keep one stable `PanResponder` per row instead of
+      recreating it on every render; capture the gesture on the handle,
+      disable list scroll while dragging, and keep the follow-the-finger
+      overlay. Root cause: the re-render on grant replaced the responder, so
+      `gesture.dy` never reached the drag maths.
+- [x] **P9.2** Data model: `DhikrRecording.speed` (1.00–2.00, 0.05 steps) with
+      load-time migration for recordings saved before v1.2.
+- [x] **P9.3** Native: `SessionConfig.speed` / `FlowStep.speed`; `MediaPlayer`
+      applies the rate after prepare and before start; persisted sessions
+      restore it. Flow items inherit the recording speed.
+- [x] **P9.4** Editor: speed stepper, reset to normal, live "Hear it at 1.15×"
+      preview in the record/edit screen, effective duration readout.
+- [x] **P9.5** Editing: the recording screen now always shows the existing
+      take; record a replacement take, preview it, save to replace the audio
+      under the same recording id, or keep the old take.
+- [x] **P9.6** Library/home/flow labels show speed; "Change" is now "Edit".
+- [x] **P9.7** `npx tsc --noEmit` clean; Kotlin release compile successful.
+- [x] **P9.8** Emulator verification (Android 15, `emulator-5554`): drag one
+      card across another and back, list still scrolls, reorder persists after
+      Save; record/replace audio (2 s → 27 s take), set 1.15× and 2×, preview,
+      save; native log shows `speed=1.15` / `speed=2.0` and the count still
+      increments once per clip (`3/3`, `2/2`). Speed clamps at 1× and 2×.
+- [x] **P9.9** Version 1.2.0 (`versionCode` 4), release APK in `dist/` rebuilt
+      from the final source and reinstalled with data preserved; evidence
+      appended below.
+- [x] **P9.10** `npx expo lint` now has `eslint.config.js` plus `eslint` /
+      `eslint-config-expo` dev dependencies. The 15 remaining errors are the
+      React-compiler `refs` rule on pre-v1.2 code (`CounterRing`, `flow.tsx`
+      drag/state effects); the count is identical with the v1.2 changes
+      stashed, so they are not regressions.
+- [x] **P9.11** Full emulator pass on 1.2.0 (fresh install → record → flow →
+      delete) plus a design review at 1.0× and 1.3× font scale. Fixes from the
+      pass: completed notifications rendered as a blank media card (MediaStyle
+      now only while playing/paused, and the count line is published as session
+      metadata); single-dhikr media cards showed dead previous/next buttons;
+      a new take was labelled “New take” instead of “Recorded”; the flow meta
+      line read “2 rounds of 2 rounds rounds done”; the disabled preview button
+      looked enabled; flow items always show their speed; the picker says
+      “already added”.
+
 ## P7 — Finish
 
 - [ ] **P7.1** Fix all regressions found in P6; re-run affected tests only.
 - [x] **P7.2** Update README (what it does, build/install, known limitations).
 - [ ] **P7.3** Final acceptance checklist in SPEC §12 ticked.
-- [ ] **P7.4** Commit history or final diff reviewed; no stray files; `node_modules`
-      and `android/` ignored.
-- [ ] **P7.5** Produce final APK path + evidence summary for the user.
+- [x] **P7.4** Commit history reviewed; `dist/`, `node_modules/` and `android/`
+      stay ignored; the only new tracked file is `eslint.config.js`.
+- [x] **P7.5** Final APKs: `dist/DhikrPlay-x86_64-release.apk` (tested on the
+      emulator) and `dist/DhikrPlay-arm64-v8a-release.apk`, both
+      `1.2.0` / `versionCode 4`; evidence rows above; commit `v1.2.0`.
 
 ---
 
@@ -230,3 +274,19 @@ Directory: `modules/dhikr-playback/`.
 | 2026-12-01 | v1.1.1 typecheck | PASS | `npx tsc --noEmit` → `TSC_EXIT=0` |
 | 2026-12-01 | v1.1.1 APKs | PASS | both report `versionName=1.1.1 versionCode=3`, 0 zero-byte resources, 21 lib entries, identical 2.6 MB bundle |
 | 2026-12-01 | v1.1.1 fixed-build device re-check | NOT RUN | release requested immediately after the fix; scroll/drag re-check on real hardware is the remaining step |
+| 2026-12-04 | v1.2 speed save/preview | PASS | Edit “My dhikr 2”: 25 taps on `+` stop at `2×`, `Slower` at normal stays `1×`, effective length `13s long` for a `0:27` clip; “Hear it” shows `Playing — tap to pause` and `dumpsys audio` reports an `AudioTrack … state:started` |
+| 2026-12-04 | v1.2 speed persistence | PASS | Saved `1.15×` → Library `3 rounds · 1.15× · 0.2 s pause`; later saved `2×` → same card reads `2×`, still `2×` after `adb install -r` |
+| 2026-12-04 | v1.2 native speed + counting | PASS | `DhikrPlayback: mode=flow items=2 first=My dhikr 2 bytes=331128 intervalMs=200 reps=1 speed=1.15` → notification `2/2 · 2/2 · 1 / 1 repeats · Completed`; rerun `speed=2.0` completed in ~16 s with the same exact counts |
+| 2026-12-04 | v1.2 replace audio keeps id | PASS | “Record again” → 27 s take → Save replaced the 2 s file for the same recording id (`bytes` 26766 → 331128), editor shows `0:27`, flow still references it and inherits `2×` |
+| 2026-12-04 | v1.2 flow drag reorder | PASS | Dragged “My dhikr” below and back above “My dhikr 2” by the handle; overlay followed the finger, list scrolled normally after release, saved order `My dhikr 2` → `My dhikr` |
+| 2026-12-04 | v1.2 screen-off playback | PASS | Started flow, powered the screen off immediately; 7 s later the notification read `My flow · 2/2 · 2/2 · 1 / 1 repeats · Completed` while still off |
+| 2026-12-04 | v1.2 final builds | PASS | `bash scripts/build-release.sh x86_64` and `… arm64-v8a` → `BUILD SUCCESSFUL`; both 36 MB, single-ABI, `versionName=1.2.0 versionCode=4`, bundle contains `Keeps the same voice`; `adb install -r -t` keeps data; after reinstall the edit screen still reads `2×`, `0:27`, `13s long`, and “Hear it” plays (`AudioTrack state:started`) |
+| 2026-12-04 | v1.2 static checks | PASS | `npx tsc --noEmit` → `TSC_EXIT=0`; `npx expo lint` → 15 errors / 2 warnings, all pre-existing on the v1.1.1 baseline (identical count with the v1.2 changes stashed); no lint error left in `record.tsx` |
+| 2026-12-05 | v1.2 full device pass | PASS | Fresh install (`pm clear`) → empty Dhikr/Library/Flows → mic permission → 2 s take → rounds `3` → complete `3/3` → flow (2 items, rounds 1+2) → drag reorder → save → `FIRST UP My dhikr 2` → complete `3/3`; no FATAL/ANR in logcat |
+| 2026-12-05 | v1.2 20-round count | PASS | Rounds set to `20` at 2× on a 2.5 s clip: notification `20 / 20 repeats · Complete`, one increment per clip |
+| 2026-12-05 | v1.2 notification card | PASS | Media card now shows `My dhikr` + `0 / 20 repeats · Playing`, only a pause control for a single dhikr, previous/next for flows; tapping pause froze the count at `0/20` for 5 s (`Paused`), resume reached `1/20 · Playing`; completed card shows `3 / 3 repeats · Completed` instead of a blank media box |
+| 2026-12-05 | v1.2 lock screen | NOT RUN | emulator has no keyguard (`isKeyguardShowing=false`); screen-off playback and the public notification were verified instead |
+| 2026-12-05 | v1.2 delete paths | PASS | Deleting a recording removes it from the active flow (`2 recordings · 3 rounds` → `1 recording · 1 round`); deleting the flow returns the empty state; both confirmations name the item |
+| 2026-12-05 | v1.2 1.3× font scale | PASS | Home, Library, record/edit, flow editor and flow player: no clipped labels; long label rows wrap; the scrollable editor content passes under the transparent status bar (standard edge-to-edge) |
+| 2026-12-05 | v1.2 airplane mode | PASS | Airplane mode on, single session `3/3 · Complete`, `speed=1.0`, no network use |
+| 2026-12-05 | v1.2 end-to-end speed | PASS | Edit → `2×` (`0.8s long`), save, play: `DhikrPlayback … speed=2.0`, `3/3 · Complete`, notification `3 / 3 repeats · Completed` |

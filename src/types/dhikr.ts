@@ -5,6 +5,8 @@ export type DhikrRecording = {
   durationMs: number;
   target: number | null;
   intervalMs: number;
+  /** Playback rate, 1.0 (normal) to 2.0, in 0.05 steps. */
+  speed: number;
   createdAt: number;
   updatedAt: number;
 };
@@ -24,6 +26,26 @@ export const INTERVAL_STEP_MS = 100;
 export const DEFAULT_INTERVAL_MS = 200;
 export const MIN_TARGET = 1;
 export const MAX_TARGET = 9999;
+
+/** Playback speed: 0.05 steps from normal (1×) up to double speed (2×). */
+export const MIN_SPEED = 1;
+export const MAX_SPEED = 2;
+export const SPEED_STEP = 0.05;
+
+export function clampSpeed(value: number): number {
+  if (!Number.isFinite(value)) return MIN_SPEED;
+  const stepped = Math.round(value / SPEED_STEP) * SPEED_STEP;
+  return Math.min(MAX_SPEED, Math.max(MIN_SPEED, Number(stepped.toFixed(2))));
+}
+
+export function formatSpeed(speed: number): string {
+  const value = clampSpeed(speed);
+  const text = value
+    .toFixed(2)
+    .replace(/0+$/, '')
+    .replace(/\.$/, '');
+  return `${text}×`;
+}
 
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '—';
